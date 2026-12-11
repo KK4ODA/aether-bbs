@@ -380,11 +380,13 @@ class _RFLink:
 
 class BulletinForwarder:
     """
-    Periodically connects to configured neighbour BBSs via TCP (direct Telnet/BBS
-    protocol) and exchanges new bulletins bidirectionally.
+    Periodically connects to configured neighbour BBSs and exchanges new
+    bulletins in both directions.
 
-    Protocol used: simple line-based BBS forwarding similar to FBB SP/SB protocol.
-    Each side offers MIDs it has, the other side requests what it doesn't have.
+    Protocol used: Aether BBS's own line-based exchange (the FWD tokens
+    below).  It is not FBB or MBL/RLI forwarding: there is no SID, so only
+    another Aether BBS can be a neighbour.  Each side offers MIDs it has,
+    the other side requests what it doesn't have.
 
     A neighbour is reached over TCP (``via = "TCP"``: host/port) or on the
     air (``via = "RF"``: a call through a VARA FM, VARA HF or Aether HF

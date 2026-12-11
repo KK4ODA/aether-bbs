@@ -617,6 +617,10 @@ calls this BBS, the session goes straight to the forwarding protocol instead of 
 menu, so both ends must list each other. Neighbours are identified by callsign alone:
 list only stations you trust. A neighbour entered without an SSID matches any SSID.
 
+The protocol is Aether BBS's own and carries bulletins only. It is not FBB or MBL/RLI
+forwarding and exchanges no SID, so a neighbour must also run Aether BBS: an FBB, BPQ,
+JNOS or XRouter BBS cannot forward with it.
+
 More detail: [Bulletin forwarding](../README.md#bulletin-forwarding) in the README. To
 try the protocol without a second BBS, run `python tools/test_forwarding.py --port 7300`
 against your own forwarding server.

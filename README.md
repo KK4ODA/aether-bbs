@@ -213,8 +213,12 @@ interval_minutes = 240
 areas = ["ALL", "WX"]       # empty = all areas
 ```
 
-Neighbours are identified by callsign, as with other packet BBS forwarding: list only
-stations you trust.
+The forwarding protocol is Aether BBS's own: plain-text `FWD` lines, bulletins only. It is
+not FBB or MBL/RLI forwarding and exchanges no SID, so every neighbour must also run Aether
+BBS. An FBB, BPQ, JNOS or XRouter BBS cannot forward with it, over TCP or RF. Personal mail
+is never forwarded.
+
+Neighbours are identified by callsign alone: list only stations you trust.
 
 ## Aether HF
 
