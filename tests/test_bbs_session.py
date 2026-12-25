@@ -582,3 +582,65 @@ def test_fg_starts_after_the_cancel_window(bbs, monkeypatch):
         assert "cancelled" in u.expect("CANCEL", "cancelled")
     finally:
         u.close()
+
+
+@pytest.mark.parametrize("pending", [False, True])
+def test_guest_and_pending_sessions_answer_the_transport_query(bbs, pending):
+    """Aether Term sends ;TRANSPORT? on every call; a stranger or a pending
+    user was answered "Type REGISTER or BYE." before typing anything."""
+    from bbs.access import Role
+    cfg, store, bulletins = bbs
+    access, policy, limiter = _secured(cfg, store, "restricted")
+    cfg.security.require_registration = True
+    if pending:
+        access.set_role("N0NEW", Role.PENDING)
+    u = SecuredSession("N0NEW", cfg, store, bulletins, access, policy, limiter)
+    try:
+        out = u.cmd(";TRANSPORT?")
+        assert ";TRANSPORT VARA_FM" in out
+        assert "REGISTER or BYE" not in out and "pending" not in out.lower()
+        assert out.rstrip().endswith(">")
+    finally:
+        u.close()
+
+
+def test_a_late_transport_query_is_not_the_community_reference(bbs):
+    cfg, store, bulletins = bbs
+    access, policy, limiter = _secured(cfg, store, "restricted")
+    cfg.security.require_registration = True
+    u = SecuredSession("N0NEW", cfg, store, bulletins, access, policy, limiter)
+    try:
+        u.expect("REGISTER", "type NONE")
+        assert ";TRANSPORT VARA_FM" in u.cmd(";TRANSPORT?")
+        out = u.cmd("ARES group")
+        assert "TRANSPORT" not in out
+    finally:
+        u.close()
+
+
+def test_chat_room_lines_light_aether_terms_indicator(bbs):
+    """Aether Term needs "Joined room" and "Type /EXIT" on one line, and a
+    line starting "*** Left" when the user leaves."""
+    from bbs.converse import ConversationManager
+    cfg, store, bulletins = bbs
+    u = Session("W1XYZ", cfg, store, bulletins)
+    u.s._converse = ConversationManager()
+    try:
+        joined = u.expect("CHAT", "Joined room")
+        line = next(l for l in joined.splitlines() if "Joined room" in l)
+        assert "Type /EXIT" in line
+        assert "*** Left chat room" in u.expect("/EXIT", "Left chat room")
+    finally:
+        u.close()
+
+
+def test_machine_readable_tactical_ends_with_a_prompt(bbs):
+    cfg, store, bulletins = bbs
+    from core.config import TacticalAddress
+    cfg.station.tactical_addresses = [TacticalAddress(callsign="EOC")]
+    u = Session("KK4ODA-7", cfg, store, bulletins)
+    try:
+        out = u.cmd(";TACTICAL EOC")
+        assert ";TACTICAL OK EOC" in out and out.rstrip().endswith(">")
+    finally:
+        u.close()

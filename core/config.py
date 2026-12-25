@@ -205,7 +205,7 @@ class AetherConfig(BaseModel):
 
     Aether HF's daemon answers on a VARA-compatible host interface, so the
     instance's own cmd_port/data_port (default 8300/8301, the port Aether's
-    Setup step 5 calls *Host programs*) carry BBS sessions.  These settings
+    Setup step 5 calls *External programs*, *Host programs* before 0.3) carry BBS sessions.  These settings
     cover what is particular to Aether: its control API, which bandwidth to
     ask for, and how to start it.
     """

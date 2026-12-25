@@ -174,7 +174,7 @@ method = "OMNIRIG"          # VOX, RTS, DTR, DTRRTS, HAMLIB, CM108, OMNIRIG, FLR
 [[instances]]
 name = "HF-Aether"
 transport = "AETHER_HF"
-cmd_port = 8320             # must match Aether's "Host programs" port (8300 by default)
+cmd_port = 8320             # must match Aether's "External programs" port (8300 by default)
 data_port = 8321
 auto_start = true           # launch Aether HF if it is not running
 [instances.aether]
@@ -253,7 +253,7 @@ Neighbours are identified by callsign alone: list only stations you trust.
 ## Aether HF
 
 Aether HF is installed and set up on its own: its Setup tab owns the rules the station runs
-under, the radio, keying and sound card. Turn on **Host programs** (Setup step 5, port 8300)
+under, the radio, keying and sound card. Turn on **External programs** (Setup step 5, port 8300; *Host programs* before Aether 0.3)
 so the BBS can attach. The BBS then sets `MYCALL` to the BBS callsign, answers calls, and shows
 Aether's state, bandwidth, dial, SNR and the rules' verdict on the instance card, with a
 warning for anything that would stop it working. Aether HF stations talk only to other Aether
@@ -272,7 +272,7 @@ Nothing needs to be done by hand:
 - The main log is now `logs/aether_bbs.log`; older logs stay as `vara_fm_bbs.log`.
 - An Aether HF instance from the prototype era (`[instances.aether] cmd_port = 8400`) has its
   ports moved to the instance's `cmd_port`/`data_port`. Point it at the port Aether's
-  *Host programs* setting uses (8300 by default).
+  *External programs* setting uses (8300 by default).
 - Re-running `tools/ntfy/setup_ntfy.bat` replaces the `VARA-BBS-ntfy` task with
   `Aether-BBS-ntfy`.
 - APRS-IS logins now identify the software as `AetherBBS <version>`.

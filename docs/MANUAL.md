@@ -306,7 +306,7 @@ radio that another program (Aether HF, FLrig) already controls on the same port.
 ### 3.8 Aether HF
 
 Aether HF is set up in its own program first (rules, radio, keying, sound card, and
-**Host programs** on, port 8300). The BBS-side fields are:
+**External programs** on, port 8300; *Host programs* before Aether 0.3). The BBS-side fields are:
 
 | Field | Default | Notes |
 |---|---|---|
@@ -985,8 +985,12 @@ Commands that your access level does not allow answer `Permission denied for thi
 command.`
 
 **For terminal-program authors:** `;TRANSPORT?` returns `;TRANSPORT <VARA_FM|VARA_HF|AETHER_HF|SOUNDMODEM (AGWPE)>`,
-also while the login challenge is waiting. `;TACTICAL <addr>` answers
-`;TACTICAL OK <addr>`, `;TACTICAL OK cleared` or `;TACTICAL FAIL not configured`.
+also while the login challenge is waiting and in the guest and pending sessions (each
+answer is followed by a prompt). `;TACTICAL <addr>` answers `;TACTICAL OK <addr>`,
+`;TACTICAL OK cleared` or `;TACTICAL FAIL not configured`, then a prompt. After
+`;WLREG NONCE <hex>`, the terminal answers `;WLREG <hex>`, or `;WLREG CANCEL` when the
+user cancels. A chat room is joined with one line holding `Joined room <name>.` and
+`Type /EXIT`, and left with `*** Left chat room.`
 
 ### 9.4 Session timeout
 
@@ -1077,7 +1081,7 @@ Log level and folder changes need a restart. A crash during start-up writes `cra
 | `VARA process started but port 8300 is not open after 3 s` | VARA started but uses other ports: match its settings to the instance. |
 | `VARA REJECTED init command: '…' (WRONG)` / `init FAILED` | The modem refused a start-up command (for example a bandwidth it does not support, or a callsign it will not accept). The modem may not answer calls. Check the BBS callsign and Bandwidth; turn on the raw VARA log to see the exchange. |
 | `reports MISSING SOUNDCARD` | The modem cannot open its sound card. Fix the audio device in the modem's own setup. |
-| `Is Aether HF running with 'Host programs' on` | See [AETHER_HF.md §6](AETHER_HF.md#6-troubleshooting). |
+| `Is Aether running with 'External programs' on` | See [AETHER_HF.md §6](AETHER_HF.md#6-troubleshooting). |
 | TCP light green, calls not answered | Another program holds the modem's host port, or init failed (see WRONG). For Aether HF check the card's warnings. |
 | `Port … is used by more than one enabled instance` | Two enabled instances share a port (for a Soundmodem instance, its AGWPE port). Change one. |
 | `Soundmodem over KISS is not supported` | Set the protocol to AGWPE and the port to the program's AGWPE port (8000). |

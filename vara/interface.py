@@ -110,6 +110,9 @@ class VARAFMInterface:
         # when the modem runs what was asked
         self.bandwidth_refused: Optional[int] = None
         self._bw_retry_thread: Optional[threading.Thread] = None
+        # What the modem named itself in answer to VERSION ("Aether HF
+        # 0.3.0-beta.28", "Aether FM ..."); "" until it answers
+        self.modem_version: str = ""
         # Set when the modem answered the last CONNECT with WRONG
         self.connect_refused = threading.Event()
         # Asked before the host port is opened: a non-empty answer is why
@@ -183,7 +186,7 @@ class VARAFMInterface:
                   f"after {CONNECT_RETRIES} attempts")
         if getattr(self.cfg, "is_aether", False):
             log.error(
-                f"[{self.cfg.name}] Is Aether HF running with 'Host programs' "
+                f"[{self.cfg.name}] Is Aether running with 'External programs' "
                 f"on (Setup step 5, port {self.cfg.cmd_port})?"
             )
         self._set_state(VARAFMState.DISCONNECTED)
@@ -376,9 +379,21 @@ class VARAFMInterface:
         if _aborted():
             return False
 
+        # Aether names itself and its version in answer to VERSION; asked
+        # before BW, since an Aether on its FM air refuses every BW<n>
+        if getattr(self.cfg, "is_aether", False):
+            self.send_and_wait("VERSION", timeout=2.0)
+            if _aborted():
+                return False
+
         # 3. HF-specific: set bandwidth
         bw = init_bandwidth(self.cfg)
-        if bw and getattr(self.cfg, "is_aether", False):
+        if bw and self.aether_fm:
+            self.bandwidth_refused = None
+            log.warning(f"[{self.cfg.name}] Aether runs its FM air, which has one "
+                        f"bandwidth: the {bw} Hz set under Bandwidth is not sent. "
+                        f"Set Bandwidth to Aether's own.")
+        elif bw and getattr(self.cfg, "is_aether", False):
             # Aether HF moves only between sessions: BW is WRONG while a
             # session, call, probe or transmission (a beacon, an APRS
             # datagram) is under way, and is not remembered.  Refused, the
@@ -401,13 +416,6 @@ class VARAFMInterface:
             log.info(f"[{self.cfg.name}] Aether HF keeps its own bandwidth "
                      f"(Setup step 4)")
 
-        # Aether HF names itself and its version in answer to VERSION
-        if getattr(self.cfg, "is_aether", False):
-            self.send_cmd("VERSION")
-            time.sleep(0.5)
-            if _aborted():
-                return False
-
         # 4. Enable inbound connections
         self.send_cmd("LISTEN ON")
         # Wait for the response before declaring success
@@ -417,6 +425,12 @@ class VARAFMInterface:
 
         self._in_init = False
         return True
+
+    @property
+    def aether_fm(self) -> bool:
+        """True when the modem said it is Aether on its FM air (VERSION
+        Aether FM ...): one bandwidth, and every BW<n> refused."""
+        return self.modem_version.upper().startswith("AETHER FM")
 
     def _bandwidth_refused(self, bw: int):
         """Aether HF could not move to ``bw`` now: retry until it does."""
@@ -438,6 +452,11 @@ class VARAFMInterface:
         while not self._stop_event.wait(BW_RETRY_S):
             bw = self.bandwidth_refused
             if bw is None or self._cmd_sock is None:
+                return
+            if self.aether_fm:      # its VERSION answer came after the BW
+                self.bandwidth_refused = None
+                log.warning(f"[{self.cfg.name}] Aether runs its FM air, which "
+                            f"has one bandwidth: no longer asking for {bw} Hz")
                 return
             if (self._in_init or self._state in (
                     VARAFMState.CONNECTED, VARAFMState.DISCONNECTED)):
@@ -595,8 +614,10 @@ class VARAFMInterface:
             self._bus.emit(EventType.SESSION_PENDING, source=self.cfg.name)
 
         elif upper == "CANCELPENDING":
-            log.warning(f"[{self.cfg.name}] Inbound connect attempt CANCELLED "
-                        f"(caller gave up or handshake failed)")
+            # Aether 0.3 with Scans channels says PENDING for any frame that
+            # may be a call, and CANCELPENDING when it was not one to us
+            log.info(f"[{self.cfg.name}] Inbound connect attempt cancelled "
+                     f"(not a call to this station, or the caller gave up)")
             self._bus.emit(EventType.SESSION_PENDING_CANCELLED, source=self.cfg.name)
 
         elif upper in ("IAMALIVE",
@@ -611,7 +632,12 @@ class VARAFMInterface:
             )
 
         elif upper.startswith("VERSION "):
-            log.info(f"[{self.cfg.name}] Modem: {event[8:].strip()}")
+            self.modem_version = event[8:].strip()
+            log.info(f"[{self.cfg.name}] Modem: {self.modem_version}")
+            waiter = self._reply_wait       # VERSION has this reply, not OK
+            if waiter is not None and self._last_cmd.upper() == "VERSION":
+                self._reply = event
+                waiter.set()
 
         elif upper.startswith("SN "):
             try:

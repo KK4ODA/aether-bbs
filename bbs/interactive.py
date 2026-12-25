@@ -3,7 +3,8 @@ bbs/interactive.py
 
 Interactive BBS session handler.
 Presents a menu-driven interface to connecting stations.
-Implements packet-aware output pacing (waits for BUFFER 0 before prompts).
+Machine-readable lines for terminal programs such as Aether Term start with ";"
+(;TRANSPORT, ;AUTH, ;TACTICAL, ;WLREG).
 """
 
 import time
@@ -395,6 +396,8 @@ class InteractiveSession:
             if line is _RF_DISCONNECTED or line is None:
                 break
             cmd = line.strip().upper() if isinstance(line, str) else ""
+            if self._answer_transport_query(cmd):
+                continue
             if cmd in ("B", "BYE", "73", "QUIT", "EXIT"):
                 self._send("73 de BBS.\r\n")
                 self._running = False
@@ -440,6 +443,8 @@ class InteractiveSession:
             if line is _RF_DISCONNECTED or line is None:
                 break
             cmd = line.strip().upper() if isinstance(line, str) else ""
+            if self._answer_transport_query(cmd):
+                continue
             if cmd in ("B", "BYE", "73", "QUIT", "EXIT"):
                 self._send("73 de BBS.\r\n")
                 self._running = False
@@ -449,6 +454,15 @@ class InteractiveSession:
             else:
                 self._send("Your access is pending. Type BYE to disconnect.\r\n")
             self._send("> ")
+
+    def _answer_transport_query(self, cmd: str) -> bool:
+        """A terminal's automatic ;TRANSPORT? (Aether Term sends it on
+        every call): answer it with a fresh prompt.  True when *cmd* was one."""
+        if not cmd.startswith(";TRANSPORT"):
+            return False
+        self._send(f";TRANSPORT {self._transport_label}\r\n")
+        self._send("> ")
+        return True
 
     # ── Registration helpers ─────────────────────────────────────────
 
@@ -466,6 +480,11 @@ class InteractiveSession:
             "active (or type NONE if not applicable):\r\n> "
         )
         line = self._get_line(timeout=120)
+        # a terminal's late ;TRANSPORT? is not the answer
+        while (isinstance(line, str) and line is not _RF_DISCONNECTED
+               and line.strip().upper().startswith(";TRANSPORT")):
+            self._send(f";TRANSPORT {self._transport_label}\r\n> ")
+            line = self._get_line(timeout=120)
         if line is _RF_DISCONNECTED or line is None:
             return None
         return line.strip() if isinstance(line, str) else ""
@@ -588,6 +607,7 @@ class InteractiveSession:
             self._tactical_call = None
             if machine_readable:
                 self._send(";TACTICAL OK cleared\r\n")
+                self._show_prompt()
             else:
                 self._send("Tactical address cleared.\r\n")
                 self._show_prompt()
@@ -599,6 +619,7 @@ class InteractiveSession:
         if requested not in valid:
             if machine_readable:
                 self._send(f";TACTICAL FAIL not configured\r\n")
+                self._show_prompt()
             else:
                 avail = ", ".join(sorted(valid)) or "none"
                 self._send(
@@ -611,6 +632,7 @@ class InteractiveSession:
         self._tactical_call = requested
         if machine_readable:
             self._send(f";TACTICAL OK {requested}\r\n")
+            self._show_prompt()
         else:
             self._send(f"Tactical address set to {requested}\r\n")
             self._send(f"WL will poll for {requested}. Messages you send are "
@@ -879,10 +901,18 @@ class InteractiveSession:
 
         # Wait for encrypted response
         line = self._get_line(timeout=120)
-        if line is None or line is _RF_DISCONNECTED:
+        if line is _RF_DISCONNECTED or self._link_down:
+            return
+        if line is None:
+            self._send("Registration timed out.\r\n")
+            self._show_prompt()
             return
 
         response = line.strip()
+        if response.upper() == ";WLREG CANCEL":     # the terminal's dialog cancelled
+            self._send("Registration cancelled.\r\n")
+            self._show_prompt()
+            return
         if response.startswith(";WLREG "):
             encrypted_hex = response[7:].strip()
         else:
@@ -1459,8 +1489,10 @@ class InteractiveSession:
         room.join(member)
 
         self._send(
+            # one line: Aether Term lights its CHAT indicator on a line
+            # holding both "Joined room" and "Type /EXIT"
             f"Joined room {room.name}. "
-            f"{room.member_count} user(s) here.\r\n"
+            f"{room.member_count} user(s) here. "
             f"Type /EXIT to leave, /WHO for member list.\r\n"
         )
 
@@ -1486,7 +1518,8 @@ class InteractiveSession:
 
                 if upper == "/EXIT" or upper == "/QUIT":
                     room.part(self.remote_call, "left")
-                    self._send("Left chat room. Type H for help.\r\n")
+                    # "*** Left" turns Aether Term's CHAT indicator off
+                    self._send("*** Left chat room. Type H for help.\r\n")
                     self._show_prompt()
                     return
 

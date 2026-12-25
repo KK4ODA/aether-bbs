@@ -27,6 +27,7 @@ log = logging.getLogger(__name__)
 
 LINE_TIMEOUT   = 10.0   # seconds to wait for first line
 _MAX_DISPLAY   = 200    # max chars shown in DATA_TX/DATA_RX events
+WATCHDOG_ABORT_S = 60.0  # after the watchdog's DISCONNECT, ABORT a session still up
 
 # Sentinel pushed into _line_queue on RF disconnect (distinct from None timeout)
 _DISCONNECTED = object()
@@ -343,6 +344,20 @@ class SessionDispatcher:
             mux.send_cmd("DISCONNECT")
         except Exception:
             pass
+        # Aether 0.3 holds a lone DISCONNECT while data it was given is
+        # still going out (up to about 15 minutes); ABORT ends the session
+        # whatever is queued.
+        def abort_if_still_connected():
+            if getattr(getattr(mux, "state", None), "name", "") == "CONNECTED":
+                log.error(f"[{instance_name}] {remote_call} still connected "
+                          f"{WATCHDOG_ABORT_S:.0f} s after DISCONNECT — sending ABORT")
+                try:
+                    mux.send_cmd("ABORT")
+                except Exception:
+                    pass
+        timer = threading.Timer(WATCHDOG_ABORT_S, abort_if_still_connected)
+        timer.daemon = True
+        timer.start()
         # The session thread's finally block in _dispatch_session_guarded
         # will release the semaphore when the DISCONNECTED event propagates
         # and the session exits.

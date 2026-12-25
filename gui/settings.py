@@ -733,7 +733,7 @@ class SettingsTab(QScrollArea):
         self._inst_exe.setToolTip(
             "Full path to the modem executable\n"
             "(e.g. C:\\VARA FM\\VARAFM.exe, or for Aether HF\n"
-            "%LOCALAPPDATA%\\Aether HF\\aether-hf.exe).")
+            "%LOCALAPPDATA%\\Aether\\aether-hf.exe).")
         self._inst_exe.textChanged.connect(self._on_inst_field_changed)
         browse_btn = QPushButton("Browse…")
         browse_btn.setFixedWidth(70)
@@ -746,7 +746,7 @@ class SettingsTab(QScrollArea):
         self._inst_cmd_port.setRange(1024, 65534)
         self._inst_cmd_port.setToolTip(
             "TCP port for the VARA command/control channel.\nDefault: 8300.\n"
-            "For Aether HF this is the 'Host programs' port\n"
+            "For Aether HF this is the 'External programs' port\n"
             "in Aether's Setup (step 5).")
         self._inst_cmd_port.valueChanged.connect(self._on_inst_field_changed)
         self._inst_cmd_port.valueChanged.connect(
@@ -785,7 +785,7 @@ class SettingsTab(QScrollArea):
 
         ae_note = QLabel(
             "Aether HF is set up in its own window (callsign rules, radio, "
-            "keying, sound card). Turn on <b>Host programs</b> in its Setup "
+            "keying, sound card). Turn on <b>External programs</b> (Host programs before 0.3) in its Setup "
             "(step 5) with the CMD port above. The BBS sets MYCALL and "
             "answers calls while attached."
         )

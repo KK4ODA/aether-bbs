@@ -21,7 +21,9 @@ gateway must never be listed as a VARA one.
 1. Download the installer from
    [Aether HF releases](https://github.com/KK4ODA/aether-hf/releases) and follow its
    [install guide](https://github.com/KK4ODA/aether-hf/blob/master/docs/user/install.md).
-   On Windows it installs for the current user under `%LOCALAPPDATA%\Aether HF\`.
+   On Windows it installs for the current user under `%LOCALAPPDATA%\Aether\` (from 0.3;
+   an install upgraded from 0.2 stays in `%LOCALAPPDATA%\Aether HF\`). The program was renamed
+   *Aether* in 0.3; its file is still `aether-hf.exe`, and the BBS looks in both folders.
 2. Work through Aether's **Setup** tab:
    * **Step 1, the rules.** Aether transmits nothing until you say which rules the station
      runs under, how it is controlled and your licence class. An unattended BBS is usually
@@ -31,7 +33,7 @@ gateway must never be listed as a VARA one.
      `rigctld`/FLRig). Let Aether key the radio unless you have a reason not to (§4).
    * **Step 4, bandwidth.** 2300 Hz or 500 Hz. A 2300 Hz station still answers a 500 Hz call
      at 500 Hz.
-   * **Step 5, Host programs: on**, port **8300** (the BBS connects here; the data port is
+   * **Step 5, External programs: on** (named *Host programs* before Aether 0.3), port **8300** (the BBS connects here; the data port is
      8301). This is off by default because it lets other software key the radio.
 3. Save. Aether's callsign does not matter much: while the BBS is attached it sets
    `MYCALL` to the BBS callsign.
@@ -45,7 +47,7 @@ gateway must never be listed as a VARA one.
 | Transport | `AETHER_HF` |
 | Exe path | Aether HF's application, filled in when you pick the transport if it is installed (or *Find installed*) |
 | Auto Start | Starts Aether HF with the BBS if it is not already running |
-| CMD port | Aether's *Host programs* port, 8300 unless you changed it (data port = CMD + 1) |
+| CMD port | Aether's *External programs* port, 8300 unless you changed it (data port = CMD + 1) |
 | Bandwidth | *Aether's own setting* (recommended), or 500 / 2300 to ask for one while the BBS is attached |
 | Control API port | 8515 (Aether's `[control]` port) |
 | Control token | Only for an Aether HF on another computer with a non-loopback control bind |
@@ -63,9 +65,9 @@ name = "HF-Aether"
 transport = "AETHER_HF"
 enabled = true
 auto_start = true
-executable_path = 'C:\Users\you\AppData\Local\Aether HF\aether-hf.exe'
+executable_path = 'C:\Users\you\AppData\Local\Aether\aether-hf.exe'
 host = "127.0.0.1"
-cmd_port = 8300            # Aether's "Host programs" port
+cmd_port = 8300            # Aether's "External programs" port
 data_port = 8301           # always cmd_port + 1
 
 [instances.aether]
@@ -84,7 +86,9 @@ port pair (in the modem and in the BBS); the BBS refuses two enabled instances o
 ## 3. What the BBS does with Aether HF
 
 **Attaching.** The BBS opens the host interface and sends `MYCALL <bbs callsign>`,
-`COMPRESSION OFF`, `BW<n>` (only when *Bandwidth* asks for one), `LISTEN ON` and `VERSION`.
+`COMPRESSION OFF`, `VERSION`, `BW<n>` (only when *Bandwidth* asks for one) and `LISTEN ON`.
+An Aether on its FM air answers `VERSION Aether FM …` and refuses every `BW<n>`: there the BBS
+sends none and logs that *Bandwidth* should be left at Aether's own.
 Until `LISTEN ON`, Aether answers no calls while a host is attached, so this matters.
 
 **One program on the host port.** Aether serves one host program at a time, and the *newest*
@@ -109,11 +113,16 @@ the acceptance never keys, and `CANCELPENDING` says a call announced by `PENDING
 nothing. The BBS takes the caller as the remote station and runs the normal BBS session.
 Frequency scanning stops at `PENDING`, so the acceptance goes out on the channel the call came
 in on; it resumes on `CANCELPENDING`, at the end of the session, or 30 seconds after a
-`PENDING` that led nowhere. `SN` and `BITRATE` lines show as *Link: SNR … · level … · bps* on
+`PENDING` that led nowhere. When the BBS scans, tick **Scans channels** in Aether's Setup
+step 5 (Aether 0.3): Aether then says `PENDING` as soon as a frame that may be a call starts
+to arrive, and `CANCELPENDING` when it was not a call to the BBS, so scanning holds the
+channel early enough. Without it, Aether's `PENDING` can come after a scan step. On the FM
+air `CONNECTED` ends in `NARROW` (and `VIA <digipeater>` through a digipeater); the BBS reads
+the callsigns either way. `SN` and `BITRATE` lines show as *Link: SNR … · level … · bps* on
 the instance card.
 
 **The dashboard card** for an Aether instance shows a line such as
-`Aether HF 0.2.0-beta.102 · N0CALL-10 · 2300 Hz · 14.105 MHz · idle · TX legal`, and below it,
+`Aether HF 0.3.0-beta.28 · N0CALL-10 · 2300 Hz · 14.105 MHz · idle · TX legal`, and below it,
 in amber, anything that needs attention. The same conditions are written to the log once
 each, with a matching *resolved* line when they clear.
 
@@ -193,11 +202,13 @@ control.
 
 | Symptom | Fix |
 |---|---|
-| *Host programs are off in Aether HF* | Aether Setup step 5: Host programs on, port matching the BBS CMD port |
+| *External programs are off in Aether* | Aether Setup step 5: External programs on, port matching the BBS CMD port |
 | *Could not connect to Aether HF … Is Aether HF running* | Start Aether HF (or enable Auto Start); check the port; close any other program attached to it |
 | *Another program holds Aether HF's host port* | Winlink Express, VarAC, Pat or RMS Trimode is attached to Aether. Close it, or give it its own Aether HF; the BBS attaches when the port is free |
 | *Aether HF could not move to … Hz now* | Aether was busy (a session, call or transmission). The BBS asks again every 10 s; outbound calls wait until it moves |
 | Attached, but calls are not answered | Check the card for *not answering calls* or *does not answer calls to …* (the program on Aether's host port does not hold the BBS callsign: another program may hold it); check Aether's log for calls to another SSID or another bandwidth (the card shows Aether's *mismatch* sentence) |
+| *Aether runs its FM air … not sent* | Aether is on its FM air, which has one bandwidth: set *Bandwidth* to Aether's own |
+| *The radio is in … mode* / *Radio still transmitting* | Aether 0.3 reads the radio: set it to its data mode, or check the keying; Aether transmits nothing meanwhile |
 | *No rules chosen* / *TX blocked here* | Aether Setup step 1, or tune to a dial the rules allow (automatic control keeps to the automatic sub-bands) |
 | *control API not reachable* | Aether is not running, or `control_port` differs from Aether's `[control]` port; sessions still work without it |
 | *MISSING SOUNDCARD* in the log | Aether's sound card would not open: check it in Aether's Setup step 2 |
