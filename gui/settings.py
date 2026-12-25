@@ -324,6 +324,7 @@ def restart_needed(old: AppConfig, new: AppConfig) -> list[str]:
 class SettingsTab(QScrollArea):
     settings_saved = pyqtSignal()
     _update_checked = pyqtSignal(object)   # UpdateCheckResult, from a worker thread
+    _audio_test_failed = pyqtSignal(str)   # error text, from the TTS test thread
 
     def __init__(self, cm: ConfigManager, config: AppConfig, bus: EventBus,
                  notifiers=None, parent=None):
@@ -334,6 +335,7 @@ class SettingsTab(QScrollArea):
         self._dirty  = False
         self._notifiers = notifiers or {}
         self._update_checked.connect(self._on_check_result)
+        self._audio_test_failed.connect(self._on_audio_test_failed)
 
         container = QWidget()
         outer     = QVBoxLayout(container)
@@ -731,7 +733,7 @@ class SettingsTab(QScrollArea):
         self._inst_exe.setToolTip(
             "Full path to the modem executable\n"
             "(e.g. C:\\VARA FM\\VARAFM.exe, or for Aether HF\n"
-            "%LOCALAPPDATA%\\Aether HF\\aether-hf.exe).")
+            "%LOCALAPPDATA%\\Aether\\aether-hf.exe).")
         self._inst_exe.textChanged.connect(self._on_inst_field_changed)
         browse_btn = QPushButton("Browse…")
         browse_btn.setFixedWidth(70)
@@ -744,7 +746,7 @@ class SettingsTab(QScrollArea):
         self._inst_cmd_port.setRange(1024, 65534)
         self._inst_cmd_port.setToolTip(
             "TCP port for the VARA command/control channel.\nDefault: 8300.\n"
-            "For Aether HF this is the 'Host programs' port\n"
+            "For Aether HF this is the 'External programs' port\n"
             "in Aether's Setup (step 5).")
         self._inst_cmd_port.valueChanged.connect(self._on_inst_field_changed)
         self._inst_cmd_port.valueChanged.connect(
@@ -783,7 +785,7 @@ class SettingsTab(QScrollArea):
 
         ae_note = QLabel(
             "Aether HF is set up in its own window (callsign rules, radio, "
-            "keying, sound card). Turn on <b>Host programs</b> in its Setup "
+            "keying, sound card). Turn on <b>External programs</b> (Host programs before 0.3) in its Setup "
             "(step 5) with the CMD port above. The BBS sets MYCALL and "
             "answers calls while attached."
         )
@@ -1696,25 +1698,32 @@ class SettingsTab(QScrollArea):
             "Via TCP uses Host/Port; via RF calls it on the air through the "
             "chosen modem instance (VARA FM, VARA HF or Aether HF), and its "
             "calls to this BBS are answered with the forwarding protocol. "
-            "Areas: comma-separated list (e.g. ALL,WX) — leave blank for all areas."
+            "Areas: comma-separated list (e.g. ALL,WX) — leave blank for all areas. "
+            "Protocol: Aether for a neighbour that runs Aether BBS; MBL for BPQ, "
+            "XRouter, FBB or JNOS (MBL/RLI forwarding, bulletins only). For MBL "
+            "over TCP, Login, Password and Login Command are what this BBS gives "
+            "the neighbour's telnet port (e.g. Login Command BBS); the same "
+            "password is asked of the neighbour when it logs in here."
         )
         nbr_note.setWordWrap(True)
         nbr_note.setStyleSheet("color:#888;")
         nbr_layout.addWidget(nbr_note)
 
-        self._fwd_table = QTableWidget(0, 8)
+        self._fwd_table = QTableWidget(0, 13)
         self._fwd_table.setToolTip(
             "Neighbour BBSs to exchange bulletins with on a schedule.\n"
             "Areas: comma-separated list of bulletin areas to forward (blank = all)."
         )
         self._fwd_table.setHorizontalHeaderLabels(
-            ["BBS Callsign", "Via", "Instance", "Host", "Port",
-             "Interval (min)", "Areas", "Enabled"]
+            ["BBS Callsign", "Protocol", "Via", "Instance", "Host", "Port",
+             "Interval (min)", "Areas", "@ Distribution", "Login",
+             "Password", "Login Command", "Enabled"]
         )
         fhdr = self._fwd_table.horizontalHeader()
         for col, mode in enumerate((
-                "contents", "contents", "contents", "stretch",
-                "contents", "contents", "stretch", "contents")):
+                "contents", "contents", "contents", "contents", "stretch",
+                "contents", "contents", "stretch", "contents", "contents",
+                "contents", "contents", "contents")):
             fhdr.setSectionResizeMode(
                 col, QHeaderView.ResizeMode.Stretch if mode == "stretch"
                 else QHeaderView.ResizeMode.ResizeToContents)
@@ -1742,12 +1751,21 @@ class SettingsTab(QScrollArea):
         self._fwd_table.blockSignals(True)
         self._fwd_table.setItem(row, 0, QTableWidgetItem(cfg.bbs_callsign))
 
+        proto = QComboBox()
+        proto.addItem("Aether", "AETHER")
+        proto.addItem("MBL", "MBL")
+        proto.setCurrentIndex(max(0, proto.findData(cfg.protocol)))
+        proto.setToolTip("Aether: the neighbour runs Aether BBS (FWD protocol)\n"
+                         "MBL: MBL/RLI forwarding with BIDs, for BPQ, XRouter,\n"
+                         "FBB and JNOS. Bulletins only; no compression.")
+        self._fwd_table.setCellWidget(row, 1, proto)
+
         via = QComboBox()
         via.addItems(["TCP", "RF"])
         via.setCurrentText(cfg.via)
         via.setToolTip("TCP: over the network (Host/Port)\n"
                        "RF: called on the air through the instance")
-        self._fwd_table.setCellWidget(row, 1, via)
+        self._fwd_table.setCellWidget(row, 2, via)
 
         inst = QComboBox()
         inst.setEditable(True)
@@ -1756,28 +1774,57 @@ class SettingsTab(QScrollArea):
         inst.setCurrentText(cfg.instance)
         inst.setToolTip("Modem instance RF calls go through\n"
                         "(VARA FM, VARA HF or Aether HF)")
-        self._fwd_table.setCellWidget(row, 2, inst)
+        self._fwd_table.setCellWidget(row, 3, inst)
 
-        self._fwd_table.setItem(row, 3, QTableWidgetItem(cfg.host))
+        self._fwd_table.setItem(row, 4, QTableWidgetItem(cfg.host))
 
         port_spin = QSpinBox()
         port_spin.setRange(1024, 65535)
         port_spin.setValue(cfg.port)
-        self._fwd_table.setCellWidget(row, 4, port_spin)
+        port_spin.setToolTip("Aether BBS: its forwarding port (7300)\n"
+                             "MBL: the neighbour's telnet port")
+        self._fwd_table.setCellWidget(row, 5, port_spin)
 
         iv_spin = QSpinBox()
         iv_spin.setRange(5, 1440)
         iv_spin.setValue(cfg.interval_minutes)
         iv_spin.setSuffix(" min")
-        self._fwd_table.setCellWidget(row, 5, iv_spin)
+        self._fwd_table.setCellWidget(row, 6, iv_spin)
 
-        self._fwd_table.setItem(row, 6, QTableWidgetItem(", ".join(cfg.areas)))
+        self._fwd_table.setItem(row, 7, QTableWidgetItem(", ".join(cfg.areas)))
+
+        dist = QTableWidgetItem(cfg.distribution)
+        dist.setToolTip("MBL: the @ field of the bulletins sent (WW, USA, a region)")
+        self._fwd_table.setItem(row, 8, dist)
+        login = QTableWidgetItem(cfg.login_user)
+        login.setToolTip("MBL over TCP: the login this BBS gives the neighbour\n"
+                         "(blank = this BBS's callsign without SSID)")
+        self._fwd_table.setItem(row, 9, login)
+
+        pw = QLineEdit(self._neighbour_password_for_edit(cfg))
+        pw.setEchoMode(QLineEdit.EchoMode.Password)
+        pw.setToolTip("MBL over TCP: the password this BBS gives the neighbour,\n"
+                      "and the one it must give when it logs in here.\n"
+                      "Stored encrypted.")
+        self._fwd_table.setCellWidget(row, 10, pw)
+
+        cmd = QTableWidgetItem(cfg.login_command)
+        cmd.setToolTip("MBL over TCP: the command that opens the neighbour's\n"
+                       "mailbox after login, e.g. BBS (BPQ, XRouter)")
+        self._fwd_table.setItem(row, 11, cmd)
+
         chk = QTableWidgetItem()
         chk.setCheckState(
             Qt.CheckState.Checked if cfg.enabled else Qt.CheckState.Unchecked
         )
-        self._fwd_table.setItem(row, 7, chk)
+        self._fwd_table.setItem(row, 12, chk)
         self._fwd_table.blockSignals(False)
+
+    def _neighbour_password_for_edit(self, cfg) -> str:
+        if not cfg.password:
+            return ""
+        from bbs.mbl import neighbour_password
+        return neighbour_password(self._config, cfg)
 
     def _add_neighbour(self):
         self._add_neighbour_row(ForwardingNeighbourConfig())
@@ -2018,8 +2065,8 @@ class SettingsTab(QScrollArea):
         )
         self._notify_urgent_bulletin.setChecked(cfg.notify_on_urgent_bulletin)
         self._notify_urgent_bulletin.setToolTip(
-            "Send a push notification when a bulletin is posted\n"
-            "to one of the urgent areas listed below.\n"
+            "Send a push notification when another station posts an\n"
+            "urgent bulletin, or any bulletin to one of the areas below.\n"
             "Also alerts RF users on connect if urgent bulletins exist."
         )
         trigger_form.addRow("", self._notify_urgent_bulletin)
@@ -2028,7 +2075,7 @@ class SettingsTab(QScrollArea):
             ", ".join(cfg.urgent_bulletin_areas)
             if cfg.urgent_bulletin_areas else ""
         )
-        self._urgent_areas.setPlaceholderText("EMCOMM, WX, ARES")
+        self._urgent_areas.setPlaceholderText("EMCOMM")
         self._urgent_areas.setToolTip(
             "Comma-separated bulletin area names considered urgent.\n"
             "Bulletins posted to these areas trigger a push notification\n"
@@ -2228,8 +2275,9 @@ class SettingsTab(QScrollArea):
         audio_form.addRow("", test_btn)
 
         audio_note = QLabel(
-            "Requires pyttsx3 (pip install pyttsx3) or platform TTS "
-            "(PowerShell/say/espeak). Falls back to silent if none available."
+            "Uses the computer's own text-to-speech: Windows speech, "
+            "macOS 'say', or espeak on Linux. Nothing extra to install "
+            "on Windows or macOS."
         )
         audio_note.setWordWrap(True)
         audio_note.setStyleSheet("color:#888; font-size:9pt;")
@@ -2275,13 +2323,9 @@ class SettingsTab(QScrollArea):
         self._session_sounds.setEnabled(checked)
 
     def _test_alert_audio(self):
-        """One-shot TTS test using a detached subprocess.
-
-        Never uses pyttsx3/SAPI5 directly - calling runAndWait() from
-        a background thread crashes the process on Windows due to COM
-        apartment mismatches with Qt. A subprocess is fully isolated.
-        """
-        import sys, subprocess, threading
+        """One-shot TTS test on a worker thread; reports any failure."""
+        import threading
+        from gui.message_viewer import speak
 
         if self._alert_visual_only.isChecked() or not self._alert_audio_en.isChecked():
             from PyQt6.QtWidgets import QMessageBox
@@ -2292,37 +2336,23 @@ class SettingsTab(QScrollArea):
             )
             return
 
-        volume = int(self._alert_volume.value() * 100)
-        phrase = "Test alert. Audio is working."
+        volume = self._alert_volume.value()
 
         def _run():
-            try:
-                if sys.platform == "win32":
-                    script = (
-                        "Add-Type -AssemblyName System.Speech; "
-                        "$s = New-Object System.Speech.Synthesis.SpeechSynthesizer; "
-                        f"$s.Volume = {volume}; "
-                        f"$s.Speak('{phrase}');"
-                    )
-                    subprocess.run(
-                        ["powershell", "-NoProfile", "-NonInteractive",
-                         "-Command", script],
-                        timeout=20,
-                        capture_output=True,
-                        creationflags=subprocess.CREATE_NO_WINDOW,
-                    )
-                elif sys.platform == "darwin":
-                    subprocess.run(["say", phrase],
-                                   timeout=15, capture_output=True)
-                else:
-                    subprocess.run(["espeak", "-s", "140", phrase],
-                                   timeout=15, capture_output=True)
-            except FileNotFoundError:
-                log.warning("TTS binary not found (powershell / say / espeak)")
-            except Exception as exc:
-                log.warning(f"Test audio error: {exc}")
+            error = speak("Test alert. Audio is working.", volume)
+            if error:
+                log.warning(f"Test audio error: {error}")
+                self._audio_test_failed.emit(error)
 
         threading.Thread(target=_run, daemon=True, name="TTS-Test").start()
+
+    @pyqtSlot(str)
+    def _on_audio_test_failed(self, error: str):
+        from PyQt6.QtWidgets import QMessageBox
+        QMessageBox.warning(
+            self, "Audio Test",
+            f"The test announcement could not be spoken:\n\n{error}"
+        )
 
 
     # ── File Upload security settings ────────────────────────────────────────
@@ -2707,7 +2737,8 @@ class SettingsTab(QScrollArea):
             "Recommended for most deployments."
         )
         self._sec_mode_open.setToolTip(
-            "Any station that connects is auto-approved.\n"
+            "Any station that connects is auto-approved and needs no password\n"
+            "(callsigns that already have one are still asked for it).\n"
             "Suitable for public-access bulletin boards."
         )
         self._sec_mode_emcomm.setToolTip(
@@ -2751,6 +2782,14 @@ class SettingsTab(QScrollArea):
             "password. Uncheck to require HMAC-SHA256 authentication only."
         )
         af.addRow("", self._sec_allow_plaintext)
+
+        # Open mode needs neither registration nor a password, so those
+        # boxes do nothing there; grey them out rather than mislead.
+        def _open_mode_toggled(is_open: bool):
+            self._sec_require_registration.setEnabled(not is_open)
+            self._sec_require_password.setEnabled(not is_open)
+        self._sec_mode_open.toggled.connect(_open_mode_toggled)
+        _open_mode_toggled(self._sec_mode_open.isChecked())
 
         layout.addWidget(auth_box)
 
@@ -3519,24 +3558,38 @@ class SettingsTab(QScrollArea):
         for row in range(self._fwd_table.rowCount()):
             def fcell(c): return (self._fwd_table.item(row, c) or QTableWidgetItem("")).text()
             def fchk(c): return (self._fwd_table.item(row, c) or QTableWidgetItem()).checkState() == Qt.CheckState.Checked
-            via_widget  = self._fwd_table.cellWidget(row, 1)
-            inst_widget = self._fwd_table.cellWidget(row, 2)
-            port_widget = self._fwd_table.cellWidget(row, 4)
-            iv_widget   = self._fwd_table.cellWidget(row, 5)
+            proto_widget = self._fwd_table.cellWidget(row, 1)
+            via_widget  = self._fwd_table.cellWidget(row, 2)
+            inst_widget = self._fwd_table.cellWidget(row, 3)
+            port_widget = self._fwd_table.cellWidget(row, 5)
+            iv_widget   = self._fwd_table.cellWidget(row, 6)
+            pw_widget   = self._fwd_table.cellWidget(row, 10)
             port = port_widget.value() if port_widget else 7300
             iv   = iv_widget.value()   if iv_widget   else 60
             call = fcell(0).strip().upper()
             if call and call != "N0CALL-1":
-                raw_areas = [a.strip().upper() for a in fcell(6).split(",") if a.strip()]
+                raw_areas = [a.strip().upper() for a in fcell(7).split(",") if a.strip()]
+                password = pw_widget.text() if pw_widget else ""
+                if password:
+                    previous = next(
+                        (n.password for n in self._saved().bbs.forwarding_neighbours
+                         if n.bbs_callsign.upper() == call), "")
+                    password = self._encrypt_secret(password, previous)
                 neighbours.append(ForwardingNeighbourConfig(
                     bbs_callsign=call,
+                    protocol=(proto_widget.currentData() if proto_widget
+                              else "AETHER") or "AETHER",
                     via=via_widget.currentText() if via_widget else "TCP",
                     instance=inst_widget.currentText().strip() if inst_widget else "",
-                    host=fcell(3).strip() or "127.0.0.1",
+                    host=fcell(4).strip() or "127.0.0.1",
                     port=port,
                     interval_minutes=iv,
                     areas=raw_areas,
-                    enabled=fchk(7),
+                    distribution=fcell(8).strip().upper() or "WW",
+                    login_user=fcell(9).strip(),
+                    password=password,
+                    login_command=fcell(11).strip(),
+                    enabled=fchk(12),
                 ))
         return neighbours
 

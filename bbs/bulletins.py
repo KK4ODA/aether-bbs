@@ -383,10 +383,11 @@ class BulletinForwarder:
     Periodically connects to configured neighbour BBSs and exchanges new
     bulletins in both directions.
 
-    Protocol used: Aether BBS's own line-based exchange (the FWD tokens
-    below).  It is not FBB or MBL/RLI forwarding: there is no SID, so only
-    another Aether BBS can be a neighbour.  Each side offers MIDs it has,
-    the other side requests what it doesn't have.
+    Two protocols, chosen per neighbour: Aether BBS's own line-based
+    exchange (the FWD tokens below), for neighbours that run Aether BBS,
+    and MBL/RLI ASCII forwarding with BIDs (bbs/mbl.py), which BPQ,
+    XRouter, FBB and JNOS accept.  In the FWD protocol each side offers
+    MIDs it has, and the other side requests what it doesn't have.
 
     A neighbour is reached over TCP (``via = "TCP"``: host/port) or on the
     air (``via = "RF"``: a call through a VARA FM, VARA HF or Aether HF
@@ -531,7 +532,10 @@ class BulletinForwarder:
                 except socket.timeout:
                     return None
 
-            self._exchange(send, recv, neighbour)
+            if getattr(neighbour, "protocol", "AETHER") == "MBL":
+                self._call_mbl_over_tcp(sock, neighbour)
+            else:
+                self._exchange(send, recv, neighbour)
 
         except (socket.error, OSError) as e:
             log.warning(f"Forwarding TCP error with {neighbour.bbs_callsign}: {e}")
@@ -594,13 +598,58 @@ class BulletinForwarder:
                     mux.send_cmd("ABORT")
                 return
             log.info(f"Forwarding: on the air with {call}")
-            self._exchange(link.send, link.recv, neighbour)
+            if getattr(neighbour, "protocol", "AETHER") == "MBL":
+                from bbs.mbl import MBLSession
+                session = MBLSession(self, neighbour, link.send,
+                                     lambda timeout=RF_LINE_TIMEOUT: link.recv(timeout),
+                                     caller=True, line_timeout=RF_LINE_TIMEOUT)
+                self._finish_mbl(neighbour, session, session.run_caller())
+            else:
+                self._exchange(link.send, link.recv, neighbour)
         finally:
             if link.connected.is_set() and not link.disconnected.is_set():
                 time.sleep(2.0)   # let FWD BYE go out first
                 mux.send_cmd("DISCONNECT")
                 link.disconnected.wait(RF_DISCONNECT_TIMEOUT)
             mux.end_outbound(link)
+
+    def _call_mbl_over_tcp(self, sock: socket.socket, neighbour) -> bool:
+        """MBL/RLI forwarding with a BBS reached over TCP: log in to its
+        telnet port when it asks, then forward both ways."""
+        from bbs.mbl import (Login, MBLSession, PROMPT_QUIET, SocketLines,
+                             base_call, neighbour_password)
+        lines = SocketLines(sock, neighbour.bbs_callsign)
+        user = (getattr(neighbour, "login_user", "") or
+                base_call(self._config.station.bbs_callsign))
+        login = Login(user, neighbour_password(self._config, neighbour),
+                      getattr(neighbour, "login_command", ""), lines)
+        session = MBLSession(self, neighbour, lines.send, lines.recv, caller=True)
+        ok = session.run_caller(
+            preamble_recv=lambda: lines.recv(timeout=3.0, prompt_after=PROMPT_QUIET),
+            login=login)
+        return self._finish_mbl(neighbour, session, ok)
+
+    def _finish_mbl(self, neighbour, session, ok: bool) -> bool:
+        self._mark_called(neighbour)
+        log.info(f"MBL forwarding with {neighbour.bbs_callsign} "
+                 f"{'done' if ok else 'ended early'}: {session.sent} sent, "
+                 f"{session.received} received")
+        if session.received:
+            self._bus.emit(
+                EventType.MESSAGE_RECEIVED,
+                data={"source": "forwarding", "neighbour": neighbour.bbs_callsign},
+            )
+        return ok
+
+    def _outbound_for(self, neighbour) -> list:
+        """The bulletins to offer the neighbour, urgent ones first."""
+        outbound = self._bbs.get_unsent_bulletins_for(
+            neighbour.bbs_callsign,
+            areas=getattr(neighbour, "areas", None) or None,
+            limit=20,
+        )
+        outbound.sort(key=lambda r: (not r.get("is_urgent", 0), r.get("date", "")))
+        return outbound
 
     def _exchange(self, send, recv, neighbour: "ForwardingNeighbourConfig") -> bool:
         """Run the client side of the forwarding protocol.  True when the
@@ -623,15 +672,7 @@ class BulletinForwarder:
         log.info(f"Forwarding session open with {remote_call}")
 
         # Phase 1: offer our unsent bulletins to them
-        areas = neighbour.areas or None
-        outbound = self._bbs.get_unsent_bulletins_for(
-            neighbour.bbs_callsign,
-            areas=areas,
-            limit=20,
-        )
-        # Offer urgent bulletins first so they arrive with priority
-        outbound.sort(key=lambda r: (not r.get("is_urgent", 0), r.get("date", "")))
-        for row in outbound:
+        for row in self._outbound_for(neighbour):
             body = row["body"]
             if isinstance(body, bytes):
                 size = len(body)
@@ -780,39 +821,46 @@ class BulletinForwarder:
                 break
             lines.append(line)
 
-        body_text = "\n".join(lines)
+        if self._store_received(from_call, to_call, subject, "\n".join(lines),
+                                mid, is_urgent, neighbour):
+            send(f"{self._FWD_ACK} {mid}")
+        else:
+            send(f"{self._FWD_NAK} {mid}")
 
+    def _store_received(self, from_call: str, to_call: str, subject: str,
+                        body_text: str, mid: str, is_urgent: bool,
+                        neighbour) -> bool:
+        """Store a bulletin a neighbour forwarded.  False for a duplicate."""
         # Determine area from the to_call group or neighbour area list
         area = to_call.upper() if is_bulletin_address(to_call) else "ALL"
 
         # Save (duplicate detection via INSERT OR IGNORE on mid)
-        if not self._store.has_message(mid):
-            self._bbs.save_bulletin(
-                from_call=from_call,
-                to_group=to_call,
-                subject=subject,
-                body=body_text.encode("utf-8"),
-                area=area,
-                mid=mid,
-                is_urgent=is_urgent,
-            )
-            self._bbs.mark_seen(mid, neighbour.bbs_callsign)
-            self._bbs.mark_seen(mid, self._config.station.bbs_callsign)
-            self._bbs.log_forward(neighbour.bbs_callsign, "received", mid)
-            urgency = " [URGENT]" if is_urgent else ""
-            log.info(f"Received bulletin{urgency} MID={mid} from {neighbour.bbs_callsign}")
-            self._bus.emit(EventType.BULLETIN_POSTED, data={
-                "mid":      mid,
-                "from":     from_call,
-                "to_group": to_call,
-                "subject":  subject,
-                "area":     area,
-                "is_urgent": is_urgent,
-            })
-            send(f"{self._FWD_ACK} {mid}")
-        else:
+        if self._store.has_message(mid):
             log.debug(f"Skipped duplicate MID={mid} from {neighbour.bbs_callsign}")
-            send(f"{self._FWD_NAK} {mid}")
+            return False
+        self._bbs.save_bulletin(
+            from_call=from_call,
+            to_group=to_call,
+            subject=subject,
+            body=body_text.encode("utf-8"),
+            area=area,
+            mid=mid,
+            is_urgent=is_urgent,
+        )
+        self._bbs.mark_seen(mid, neighbour.bbs_callsign)
+        self._bbs.mark_seen(mid, self._config.station.bbs_callsign)
+        self._bbs.log_forward(neighbour.bbs_callsign, "received", mid)
+        urgency = " [URGENT]" if is_urgent else ""
+        log.info(f"Received bulletin{urgency} MID={mid} from {neighbour.bbs_callsign}")
+        self._bus.emit(EventType.BULLETIN_POSTED, data={
+            "mid":      mid,
+            "from":     from_call,
+            "to_group": to_call,
+            "subject":  subject,
+            "area":     area,
+            "is_urgent": is_urgent,
+        })
+        return True
 
     def _should_accept(self, mid: str, area: str, neighbour) -> bool:
         """Decide whether to accept an incoming bulletin."""
@@ -943,34 +991,86 @@ class BulletinForwardingServer:
              - FWD GET *                      → send our offer list (OFFERs + END)
              - FWD GET <mid>                  → look up and send that bulletin via DATA
              - FWD BYE                        → end session
+
+        A connection that does not open with FWD HELLO within 3 seconds is
+        an MBL partner logging in (bbs/mbl.py).
         """
-        conn.settimeout(30)
+        from bbs.mbl import PROMPT_QUIET, SocketLines
+        lines = SocketLines(conn, "inbound")
 
         def send(line: str):
             conn.sendall((line + "\r\n").encode("ascii", errors="replace"))
             log.debug(f"FWD-SRV→: {line}")
 
         def recv() -> Optional[str]:
-            try:
-                raw = b""
-                while not raw.endswith(b"\n"):
-                    chunk = conn.recv(1)
-                    if not chunk:
-                        return None
-                    raw += chunk
-                decoded = raw.decode("ascii", errors="replace").strip()
-                log.debug(f"FWD-SRV←: {decoded}")
-                return decoded
-            except socket.timeout:
+            line = lines.recv(timeout=30)
+            if line is None:
                 return None
+            log.debug(f"FWD-SRV←: {line.strip()}")
+            return line.strip()
 
         try:
-            self.serve(send, recv)
+            # An Aether BBS neighbour opens with FWD HELLO at once; an MBL
+            # partner (BPQ, XRouter, FBB, JNOS) sends its callsign, or
+            # waits for a prompt.
+            first = lines.recv(timeout=3.0, prompt_after=PROMPT_QUIET)
+            if first is not None and first.strip().startswith(
+                    BulletinForwarder._FWD_HELLO):
+                pending = [first.strip()]
+                self.serve(send, lambda: pending.pop() if pending else recv())
+            else:
+                self._serve_mbl_tcp(lines, first)
+        except OSError as e:
+            log.warning(f"Inbound forwarding connection error: {e}")
         finally:
             try:
                 conn.close()
             except Exception:
                 pass
+
+    def _serve_mbl_tcp(self, lines, first: Optional[str]) -> bool:
+        """An MBL partner logged in over TCP: callsign, then the password
+        when its neighbour entry has one, then the MBL session."""
+        from bbs.mbl import neighbour_password, password_matches
+        if first is None or not first.strip():
+            lines.send_raw("Callsign : ")
+            first = lines.recv(timeout=60)
+        call = (first or "").strip().upper()
+        neighbour = next(
+            (n for n in getattr(self._config.bbs, "forwarding_neighbours", [])
+             if n.enabled and n.via == "TCP"
+             and getattr(n, "protocol", "AETHER") == "MBL" and n.matches(call)),
+            None)
+        if not call or neighbour is None:
+            log.warning(f"Forwarding: login as {call or '(nothing)'}, which is "
+                        f"not an MBL neighbour reached over TCP; refused")
+            lines.send("*** Not a forwarding partner of this BBS")
+            return False
+        expected = neighbour_password(self._config, neighbour)
+        if expected:
+            lines.send_raw("Password : ")
+            given = lines.recv(timeout=60)
+            if given is None or not password_matches(given.strip(), expected):
+                log.warning(f"Forwarding: wrong password from {call}; refused")
+                lines.send("*** Wrong password")
+                return False
+        log.info(f"Inbound MBL forwarding session with {call}")
+        return self.serve_mbl(lines.send, lines.recv, neighbour)
+
+    def serve_mbl(self, send, recv, neighbour,
+                  line_timeout: Optional[float] = None) -> bool:
+        """Answer an MBL partner's call (over TCP or RF) as the called BBS.
+        *recv(timeout)* returns the next line."""
+        from bbs.mbl import LINE_TIMEOUT, MBLSession
+        fwd = BulletinForwarder(self._config, self._store, self._bbs, self._bus)
+        session = MBLSession(fwd, neighbour, send, recv, caller=False,
+                             line_timeout=line_timeout or LINE_TIMEOUT)
+        try:
+            ok = session.run_called()
+        except Exception as e:
+            log.error(f"MBL forwarding session error: {e}", exc_info=True)
+            ok = False
+        return fwd._finish_mbl(neighbour, session, ok)
 
     def serve(self, send, recv, expected_call: str = "") -> bool:
         """Run the answering side of the forwarding protocol over any line

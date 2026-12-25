@@ -108,8 +108,18 @@ jobs:
           mkdir -p out dmg
           cp -R "dist/Aether BBS.app" dmg/
           ln -s /Applications dmg/Applications
-          hdiutil create -volname "Aether BBS" -srcfolder dmg -ov -format UDZO \
-            "out/AetherBBS-${APP_VERSION}-${{ matrix.id }}.dmg"
+          # hdiutil on GitHub's macOS runners sometimes fails with
+          # "Resource busy" while a disk image helper still holds the
+          # folder; it succeeds when tried again a few seconds later.
+          for attempt in 1 2 3 4 5; do
+            if hdiutil create -volname "Aether BBS" -srcfolder dmg -ov -format UDZO \
+                "out/AetherBBS-${APP_VERSION}-${{ matrix.id }}.dmg"; then
+              break
+            fi
+            if [ "$attempt" = 5 ]; then exit 1; fi
+            echo "hdiutil failed (attempt $attempt); trying again"
+            sleep $((attempt * 5))
+          done
 
       - name: Package (Linux archive)
         if: matrix.kind == 'linux'

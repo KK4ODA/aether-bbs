@@ -6,7 +6,8 @@ Locating and launching Aether HF.
 The desktop application (``aether-hf``) contains the daemon and its panel
 and starts the daemon itself; the standalone daemon (``aetherd``) is what a
 headless gateway runs.  Either answers on the VARA-compatible host port once
-*Host programs* is switched on in Aether's Setup (``[host] enabled = true``).
+*External programs* is switched on in Aether's Setup (``[host] enabled = true``;
+"Host programs" before 0.3).
 """
 
 import os
@@ -19,15 +20,19 @@ def _candidates() -> list[Path]:
     paths: list[Path] = []
     if sys.platform == "win32":
         local = os.environ.get("LOCALAPPDATA", "")
-        if local:
-            paths.append(Path(local) / "Aether HF" / "aether-hf.exe")
-            paths.append(Path(local) / "Aether HF" / "aetherd.exe")
-        for pf in (os.environ.get("ProgramFiles", ""),
-                   os.environ.get("ProgramFiles(x86)", "")):
-            if pf:
-                paths.append(Path(pf) / "Aether HF" / "aether-hf.exe")
+        # 0.3.0 installs to "Aether"; an install upgraded from 0.2 stays
+        # in "Aether HF".  The program is aether-hf.exe in both.
+        for folder in ("Aether", "Aether HF"):
+            if local:
+                paths.append(Path(local) / folder / "aether-hf.exe")
+                paths.append(Path(local) / folder / "aetherd.exe")
+            for pf in (os.environ.get("ProgramFiles", ""),
+                       os.environ.get("ProgramFiles(x86)", "")):
+                if pf:
+                    paths.append(Path(pf) / folder / "aether-hf.exe")
     elif sys.platform == "darwin":
-        paths.append(Path("/Applications/Aether HF.app/Contents/MacOS/aether-hf"))
+        for app in ("Aether.app", "Aether HF.app"):
+            paths.append(Path("/Applications") / app / "Contents/MacOS/aether-hf")
     else:
         paths.append(Path("/usr/bin/aether-hf"))
         paths.append(Path("/usr/local/bin/aetherd"))

@@ -94,7 +94,7 @@ class NotificationConfig(BaseModel):
     notify_on_registration:    bool       = True   # new user awaiting sysop approval
     notify_on_urgent_bulletin: bool       = True   # bulletin posted to an urgent area
     urgent_bulletin_areas:     list[str]  = Field(
-        default_factory=lambda: ["EMCOMM", "WX", "ARES"]
+        default_factory=lambda: ["EMCOMM"]
     )
 
 
@@ -205,7 +205,7 @@ class AetherConfig(BaseModel):
 
     Aether HF's daemon answers on a VARA-compatible host interface, so the
     instance's own cmd_port/data_port (default 8300/8301, the port Aether's
-    Setup step 5 calls *Host programs*) carry BBS sessions.  These settings
+    Setup step 5 calls *External programs*, *Host programs* before 0.3) carry BBS sessions.  These settings
     cover what is particular to Aether: its control API, which bandwidth to
     ask for, and how to start it.
     """
@@ -323,6 +323,19 @@ class ForwardingNeighbourConfig(BaseModel):
     enabled:          bool       = True
     interval_minutes: int        = Field(default=60, ge=5)    # how often to call
     areas:            list[str]  = Field(default_factory=list) # empty = all areas
+    # "AETHER": Aether BBS's own FWD protocol (the neighbour runs Aether BBS).
+    # "MBL": MBL/RLI ASCII forwarding with BIDs, which BPQ, XRouter, FBB and
+    # JNOS also speak.
+    protocol:         str        = Field(default="AETHER", pattern="^(AETHER|MBL)$")
+    # MBL: the "@" field of the bulletins sent, e.g. WW, USA or a region
+    distribution:     str        = "WW"
+    # MBL over TCP: the login this BBS gives the neighbour's telnet port
+    # (blank = this BBS's callsign without SSID), the password (encrypted
+    # at rest; also the password the neighbour must give when it logs in
+    # here), and the command that opens its mailbox after login, e.g. BBS.
+    login_user:       str        = ""
+    password:         str        = ""
+    login_command:    str        = ""
 
     def matches(self, callsign: str) -> bool:
         """True when ``callsign`` is this neighbour.  A neighbour entered

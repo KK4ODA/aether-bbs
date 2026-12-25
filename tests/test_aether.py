@@ -111,6 +111,8 @@ class FakeAetherHost:
         # command prefix → how many more times to answer it WRONG (a BW
         # refused while busy, a CONNECT to a callsign Aether cannot carry)
         self.refuse: dict[str, int] = {}
+        # what VERSION answers: "Aether FM ..." on the FM air (Aether 0.3)
+        self.version = "Aether HF 0.3.0-beta.28"
         self.data_rx = bytearray()
         self._cmd = socket.socket()
         self._cmd.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
@@ -145,7 +147,9 @@ class FakeAetherHost:
                     continue
                 self.commands.append(line)
                 if line.upper() == "VERSION":
-                    self.say("VERSION Aether HF 0.2.0-beta.102")
+                    self.say(f"VERSION {self.version}")
+                elif self.version.startswith("Aether FM") and line.upper().startswith("BW"):
+                    self.say("WRONG")           # the FM air has one bandwidth
                 elif self._refusing(line):
                     self.say("WRONG")
                 else:
@@ -350,7 +354,7 @@ class TestControlAPI:
         st["audio_fault"] = "The sound device was unplugged."
         st["regulatory"] = {"policy": "unset", "indicator": {}}
         msgs = " ".join(problems(summarize_status(st)))
-        assert "Host programs" in msgs and "unplugged" in msgs and "No rules" in msgs
+        assert "External programs" in msgs and "unplugged" in msgs and "No rules" in msgs
 
     def test_monitor_emits_status_and_new_heard(self):
         from aether.control import AetherControlClient
@@ -439,7 +443,7 @@ class TestAetherSession:
             host.close()
 
 
-# ── Aether HF as it stands (beta.168): host port, claims, BW, PENDING ───────
+# ── Aether HF as it stands (0.3.0-beta.28): host port, claims, BW, PENDING ─
 
 class TestAetherHostPortAndClaims:
 
@@ -616,3 +620,101 @@ def test_claim_warnings_wait_for_a_second_poll():
         assert any("LISTEN is off" in p for p in mon.poll_once()["problems"])
     finally:
         api.close()
+
+
+# ── Aether 0.3: the FM air, the new install folder, radio faults ─────────────
+
+class TestAether03:
+
+    _attach = TestAetherSession._attach
+
+    def test_fm_air_gets_no_bw_and_does_not_block_calls(self):
+        """On its FM air Aether refuses every BW<n>; asking forever kept
+        bandwidth_refused set, and with it every outbound call refused."""
+        import vara.interface as interface
+        orig = FakeAetherHost.__init__
+
+        def fm_init(self, port):
+            orig(self, port)
+            self.version = "Aether FM 0.3.0-beta.28"
+        FakeAetherHost.__init__ = fm_init
+        try:
+            host, broker, _ = self._attach(bandwidth=500)
+        finally:
+            FakeAetherHost.__init__ = orig
+        try:
+            assert _wait(lambda: "LISTEN ON" in host.commands), host.commands
+            assert broker._interface.aether_fm
+            assert not any(c.startswith("BW") for c in host.commands), host.commands
+            assert host.commands.index("VERSION") < host.commands.index("LISTEN ON")
+            assert broker._interface.bandwidth_refused is None
+
+            class _Link:
+                def on_cmd_event(self, e): pass
+                def on_data(self, d): pass
+
+            link = _Link()
+            assert broker.begin_outbound(link, timeout=1.0) is True
+            broker.end_outbound(link)
+            assert interface.BW_RETRY_S > 0
+        finally:
+            broker.disconnect()
+            host.close()
+
+    def test_hf_air_still_gets_its_bw(self):
+        host, broker, _ = self._attach(bandwidth=500)
+        try:
+            assert _wait(lambda: "LISTEN ON" in host.commands), host.commands
+            assert "BW500" in host.commands and not broker._interface.aether_fm
+        finally:
+            broker.disconnect()
+            host.close()
+
+    @pytest.mark.parametrize("platform,expected", [
+        ("win32", r"Aether\aether-hf.exe"),
+        ("darwin", "/Applications/Aether.app/Contents/MacOS/aether-hf"),
+    ])
+    def test_the_renamed_install_is_found(self, monkeypatch, tmp_path,
+                                          platform, expected):
+        """0.3 installs to "Aether"; an upgraded 0.2 install stays in
+        "Aether HF".  Both are looked for, the new one first."""
+        from aether import launcher
+        monkeypatch.setattr(launcher.sys, "platform", platform)
+        monkeypatch.setenv("LOCALAPPDATA", r"C:\Users\you\AppData\Local")
+        paths = [str(p) for p in launcher._candidates()]
+        assert any(p.replace("/", "\\").endswith(expected.replace("/", "\\"))
+                   for p in paths), paths
+        assert any("Aether HF" in p for p in paths)
+        new = next(i for i, p in enumerate(paths) if "Aether HF" not in p)
+        old = next(i for i, p in enumerate(paths) if "Aether HF" in p)
+        assert new < old
+
+    def test_radio_mode_and_stuck_radio_are_problems(self):
+        from aether.monitor import problems, summarize_status
+        st = json.loads(json.dumps(STATUS))
+        st["radio_mode"] = {"mode": "USB", "data": False, "carries": True}
+        assert problems(summarize_status(st)) == []
+        st["radio_mode"]["carries"] = False
+        st["radio_stuck"] = "the radio says it is still transmitting"
+        msgs = problems(summarize_status(st))
+        assert any("USB mode" in m for m in msgs), msgs
+        assert any("still transmitting" in m for m in msgs), msgs
+
+    def test_watchdog_aborts_a_held_disconnect(self, monkeypatch):
+        """Aether 0.3 holds a lone DISCONNECT while data is still going out."""
+        import bbs.dispatcher as dispatcher
+        monkeypatch.setattr(dispatcher, "WATCHDOG_ABORT_S", 0.1)
+
+        class _Mux:
+            class state:
+                name = "CONNECTED"
+            sent = []
+
+            def send_cmd(self, c):
+                self.sent.append(c)
+
+        stub = dispatcher.SessionDispatcher.__new__(dispatcher.SessionDispatcher)
+        stub._session_watchdog_timeout = 1800
+        mux = _Mux()
+        stub._force_disconnect_watchdog(mux, "HF", "W1AW")
+        assert _wait(lambda: mux.sent == ["DISCONNECT", "ABORT"], 3), mux.sent

@@ -76,7 +76,19 @@ def summarize_status(st: dict) -> dict:
         "verdict_text":  indicator.get("summary", ""),
         "mismatch":      (bw.get("mismatch") or {}).get("sentence", ""),
         "mismatch_what": (bw.get("mismatch") or {}).get("what", ""),
+        # Aether 0.3: the radio in a mode that does not carry the modem's
+        # audio (every transmission refused), and a radio still keyed after
+        # the station released it
+        "radio_mode":    _radio_mode_fault(st.get("radio_mode")),
+        "radio_stuck":   st.get("radio_stuck") or "",
     }
+
+
+def _radio_mode_fault(radio_mode) -> str:
+    """The radio's mode when it does not carry the modem's audio, else ""."""
+    if isinstance(radio_mode, dict) and radio_mode.get("carries") is False:
+        return str(radio_mode.get("mode") or "?")
+    return ""
 
 
 # Aether HF's own words for what a station was last doing (its Stations tab).
@@ -129,13 +141,19 @@ def problems(summary: dict, bbs_callsign: str = "") -> list[str]:
     """
     out: list[str] = []
     if summary.get("host_enabled") is False:
-        out.append("Host programs are off in Aether HF — turn on "
-                   "'Host programs' in Aether's Setup (step 5) so the BBS "
-                   "can attach.")
+        out.append("External programs are off in Aether — turn on "
+                   "'External programs' ('Host programs' before 0.3) in "
+                   "Aether's Setup (step 5) so the BBS can attach.")
     if summary.get("audio_fault"):
         out.append(f"Sound card: {summary['audio_fault']}")
     if summary.get("ptt_fault"):
         out.append(f"Keying: {summary['ptt_fault']}")
+    if summary.get("radio_mode"):
+        out.append(f"The radio is in {summary['radio_mode']} mode, which does "
+                   f"not carry the modem's audio: Aether transmits nothing "
+                   f"until the radio is set to its data mode.")
+    if summary.get("radio_stuck"):
+        out.append(f"Radio still transmitting: {summary['radio_stuck']}")
     policy = summary.get("policy")
     if policy == "unset":
         out.append("No rules chosen in Aether HF (Setup step 1) — it will "

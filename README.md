@@ -43,7 +43,8 @@ checked out beside this repository.
 ### BBS
 - Interactive BBS sessions with an SQLite message store
 - Bulletin board with configurable areas and inter-BBS forwarding, over TCP or on the air
-  (VARA FM, VARA HF or Aether HF)
+  (VARA FM, VARA HF or Aether HF), with other Aether BBSs or, by MBL/RLI forwarding, with
+  BPQ, XRouter, FBB and JNOS
 - File storage and transfer with role-based access and virus scanning
 - MHeard station log (Aether HF's heard stations are added to it)
 - Aether HF stations-heard table on the dashboard, with each station's last and best SNR
@@ -173,7 +174,7 @@ method = "OMNIRIG"          # VOX, RTS, DTR, DTRRTS, HAMLIB, CM108, OMNIRIG, FLR
 [[instances]]
 name = "HF-Aether"
 transport = "AETHER_HF"
-cmd_port = 8320             # must match Aether's "Host programs" port (8300 by default)
+cmd_port = 8320             # must match Aether's "External programs" port (8300 by default)
 data_port = 8321
 auto_start = true           # launch Aether HF if it is not running
 [instances.aether]
@@ -213,17 +214,46 @@ interval_minutes = 240
 areas = ["ALL", "WX"]       # empty = all areas
 ```
 
-The forwarding protocol is Aether BBS's own: plain-text `FWD` lines, bulletins only. It is
-not FBB or MBL/RLI forwarding and exchanges no SID, so every neighbour must also run Aether
-BBS. An FBB, BPQ, JNOS or XRouter BBS cannot forward with it, over TCP or RF. Personal mail
-is never forwarded.
+Each neighbour uses one of two protocols, both for bulletins only (personal mail is never
+forwarded):
+
+- **Aether** (`protocol = "AETHER"`, the default): Aether BBS's own plain-text `FWD` lines.
+  The neighbour must also run Aether BBS.
+- **MBL** (`protocol = "MBL"`): MBL/RLI ASCII forwarding with BIDs, the forwarding every
+  packet BBS accepts from a partner: BPQ (LinBPQ, BPQ32), XRouter, FBB and JNOS. The two
+  BBSs exchange SIDs (this one sends `[AETHER-<version>-H$]`), then offer bulletins as
+  `SB <area> @ <distribution> < <from> $<BID>`, both ways. There is no compression (FBB
+  B0/B1/B2): BPQ refuses uncompressed FBB from other programs, while all of them take MBL.
+  The neighbour's sysop must list this BBS as a forwarding partner using MBL (BPQ: a BBS
+  user with forwarding enabled; XRouter: an entry in FWD.SYS).
+
+```toml
+[[bbs.forwarding_neighbours]]
+bbs_callsign = "N0BBS"
+protocol = "MBL"
+via = "TCP"
+host = "bbs.example.org"
+port = 8010                 # the neighbour's telnet port
+distribution = "WW"         # the @ field of the bulletins sent
+login_user = ""             # blank = this BBS's callsign without SSID
+password = ""               # stored encrypted; also asked of N0BBS when it logs in here
+login_command = "BBS"       # opens the mailbox after login on BPQ and XRouter
+```
+
+Over TCP this BBS logs in to the neighbour's telnet port: it answers the callsign and
+password prompts, then sends *login_command* once the node goes quiet. An MBL neighbour
+that calls this BBS connects to the forwarding server port, gives its callsign (prompted
+`Callsign :` if it waits) and, when its entry has a password, that password. On RF no login
+is needed; the station's callsign identifies it. MBL forwarding has been tested against a
+scripted BPQ neighbour and between two Aether BBSs, not yet against a real BPQ, XRouter,
+FBB or JNOS system.
 
 Neighbours are identified by callsign alone: list only stations you trust.
 
 ## Aether HF
 
 Aether HF is installed and set up on its own: its Setup tab owns the rules the station runs
-under, the radio, keying and sound card. Turn on **Host programs** (Setup step 5, port 8300)
+under, the radio, keying and sound card. Turn on **External programs** (Setup step 5, port 8300; *Host programs* before Aether 0.3)
 so the BBS can attach. The BBS then sets `MYCALL` to the BBS callsign, answers calls, and shows
 Aether's state, bandwidth, dial, SNR and the rules' verdict on the instance card, with a
 warning for anything that would stop it working. Aether HF stations talk only to other Aether
@@ -242,7 +272,7 @@ Nothing needs to be done by hand:
 - The main log is now `logs/aether_bbs.log`; older logs stay as `vara_fm_bbs.log`.
 - An Aether HF instance from the prototype era (`[instances.aether] cmd_port = 8400`) has its
   ports moved to the instance's `cmd_port`/`data_port`. Point it at the port Aether's
-  *Host programs* setting uses (8300 by default).
+  *External programs* setting uses (8300 by default).
 - Re-running `tools/ntfy/setup_ntfy.bat` replaces the `VARA-BBS-ntfy` task with
   `Aether-BBS-ntfy`.
 - APRS-IS logins now identify the software as `AetherBBS <version>`.
