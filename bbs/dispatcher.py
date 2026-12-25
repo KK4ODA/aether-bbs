@@ -432,11 +432,20 @@ class SessionDispatcher:
         server = BulletinForwardingServer(self._live_config, self._store,
                                           self._bbs, self._bus)
         try:
-            server.serve(
-                send=lambda line: handler.send_text(line + "\r"),
-                recv=lambda: handler.recv_line(timeout=RF_LINE_TIMEOUT),
-                expected_call=neighbour.bbs_callsign,
-            )
+            if getattr(neighbour, "protocol", "AETHER") == "MBL":
+                server.serve_mbl(
+                    send=lambda line: handler.send_text(line + "\r"),
+                    recv=lambda timeout=RF_LINE_TIMEOUT: handler.recv_line(
+                        timeout=timeout),
+                    neighbour=neighbour,
+                    line_timeout=RF_LINE_TIMEOUT,
+                )
+            else:
+                server.serve(
+                    send=lambda line: handler.send_text(line + "\r"),
+                    recv=lambda: handler.recv_line(timeout=RF_LINE_TIMEOUT),
+                    expected_call=neighbour.bbs_callsign,
+                )
         except Exception as e:
             log.error(f"[{instance_name}] Forwarding session error: {e}",
                       exc_info=True)

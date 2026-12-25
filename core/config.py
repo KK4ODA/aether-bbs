@@ -323,6 +323,19 @@ class ForwardingNeighbourConfig(BaseModel):
     enabled:          bool       = True
     interval_minutes: int        = Field(default=60, ge=5)    # how often to call
     areas:            list[str]  = Field(default_factory=list) # empty = all areas
+    # "AETHER": Aether BBS's own FWD protocol (the neighbour runs Aether BBS).
+    # "MBL": MBL/RLI ASCII forwarding with BIDs, which BPQ, XRouter, FBB and
+    # JNOS also speak.
+    protocol:         str        = Field(default="AETHER", pattern="^(AETHER|MBL)$")
+    # MBL: the "@" field of the bulletins sent, e.g. WW, USA or a region
+    distribution:     str        = "WW"
+    # MBL over TCP: the login this BBS gives the neighbour's telnet port
+    # (blank = this BBS's callsign without SSID), the password (encrypted
+    # at rest; also the password the neighbour must give when it logs in
+    # here), and the command that opens its mailbox after login, e.g. BBS.
+    login_user:       str        = ""
+    password:         str        = ""
+    login_command:    str        = ""
 
     def matches(self, callsign: str) -> bool:
         """True when ``callsign`` is this neighbour.  A neighbour entered

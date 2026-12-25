@@ -1698,25 +1698,32 @@ class SettingsTab(QScrollArea):
             "Via TCP uses Host/Port; via RF calls it on the air through the "
             "chosen modem instance (VARA FM, VARA HF or Aether HF), and its "
             "calls to this BBS are answered with the forwarding protocol. "
-            "Areas: comma-separated list (e.g. ALL,WX) — leave blank for all areas."
+            "Areas: comma-separated list (e.g. ALL,WX) — leave blank for all areas. "
+            "Protocol: Aether for a neighbour that runs Aether BBS; MBL for BPQ, "
+            "XRouter, FBB or JNOS (MBL/RLI forwarding, bulletins only). For MBL "
+            "over TCP, Login, Password and Login Command are what this BBS gives "
+            "the neighbour's telnet port (e.g. Login Command BBS); the same "
+            "password is asked of the neighbour when it logs in here."
         )
         nbr_note.setWordWrap(True)
         nbr_note.setStyleSheet("color:#888;")
         nbr_layout.addWidget(nbr_note)
 
-        self._fwd_table = QTableWidget(0, 8)
+        self._fwd_table = QTableWidget(0, 13)
         self._fwd_table.setToolTip(
             "Neighbour BBSs to exchange bulletins with on a schedule.\n"
             "Areas: comma-separated list of bulletin areas to forward (blank = all)."
         )
         self._fwd_table.setHorizontalHeaderLabels(
-            ["BBS Callsign", "Via", "Instance", "Host", "Port",
-             "Interval (min)", "Areas", "Enabled"]
+            ["BBS Callsign", "Protocol", "Via", "Instance", "Host", "Port",
+             "Interval (min)", "Areas", "@ Distribution", "Login",
+             "Password", "Login Command", "Enabled"]
         )
         fhdr = self._fwd_table.horizontalHeader()
         for col, mode in enumerate((
-                "contents", "contents", "contents", "stretch",
-                "contents", "contents", "stretch", "contents")):
+                "contents", "contents", "contents", "contents", "stretch",
+                "contents", "contents", "stretch", "contents", "contents",
+                "contents", "contents", "contents")):
             fhdr.setSectionResizeMode(
                 col, QHeaderView.ResizeMode.Stretch if mode == "stretch"
                 else QHeaderView.ResizeMode.ResizeToContents)
@@ -1744,12 +1751,21 @@ class SettingsTab(QScrollArea):
         self._fwd_table.blockSignals(True)
         self._fwd_table.setItem(row, 0, QTableWidgetItem(cfg.bbs_callsign))
 
+        proto = QComboBox()
+        proto.addItem("Aether", "AETHER")
+        proto.addItem("MBL", "MBL")
+        proto.setCurrentIndex(max(0, proto.findData(cfg.protocol)))
+        proto.setToolTip("Aether: the neighbour runs Aether BBS (FWD protocol)\n"
+                         "MBL: MBL/RLI forwarding with BIDs, for BPQ, XRouter,\n"
+                         "FBB and JNOS. Bulletins only; no compression.")
+        self._fwd_table.setCellWidget(row, 1, proto)
+
         via = QComboBox()
         via.addItems(["TCP", "RF"])
         via.setCurrentText(cfg.via)
         via.setToolTip("TCP: over the network (Host/Port)\n"
                        "RF: called on the air through the instance")
-        self._fwd_table.setCellWidget(row, 1, via)
+        self._fwd_table.setCellWidget(row, 2, via)
 
         inst = QComboBox()
         inst.setEditable(True)
@@ -1758,28 +1774,57 @@ class SettingsTab(QScrollArea):
         inst.setCurrentText(cfg.instance)
         inst.setToolTip("Modem instance RF calls go through\n"
                         "(VARA FM, VARA HF or Aether HF)")
-        self._fwd_table.setCellWidget(row, 2, inst)
+        self._fwd_table.setCellWidget(row, 3, inst)
 
-        self._fwd_table.setItem(row, 3, QTableWidgetItem(cfg.host))
+        self._fwd_table.setItem(row, 4, QTableWidgetItem(cfg.host))
 
         port_spin = QSpinBox()
         port_spin.setRange(1024, 65535)
         port_spin.setValue(cfg.port)
-        self._fwd_table.setCellWidget(row, 4, port_spin)
+        port_spin.setToolTip("Aether BBS: its forwarding port (7300)\n"
+                             "MBL: the neighbour's telnet port")
+        self._fwd_table.setCellWidget(row, 5, port_spin)
 
         iv_spin = QSpinBox()
         iv_spin.setRange(5, 1440)
         iv_spin.setValue(cfg.interval_minutes)
         iv_spin.setSuffix(" min")
-        self._fwd_table.setCellWidget(row, 5, iv_spin)
+        self._fwd_table.setCellWidget(row, 6, iv_spin)
 
-        self._fwd_table.setItem(row, 6, QTableWidgetItem(", ".join(cfg.areas)))
+        self._fwd_table.setItem(row, 7, QTableWidgetItem(", ".join(cfg.areas)))
+
+        dist = QTableWidgetItem(cfg.distribution)
+        dist.setToolTip("MBL: the @ field of the bulletins sent (WW, USA, a region)")
+        self._fwd_table.setItem(row, 8, dist)
+        login = QTableWidgetItem(cfg.login_user)
+        login.setToolTip("MBL over TCP: the login this BBS gives the neighbour\n"
+                         "(blank = this BBS's callsign without SSID)")
+        self._fwd_table.setItem(row, 9, login)
+
+        pw = QLineEdit(self._neighbour_password_for_edit(cfg))
+        pw.setEchoMode(QLineEdit.EchoMode.Password)
+        pw.setToolTip("MBL over TCP: the password this BBS gives the neighbour,\n"
+                      "and the one it must give when it logs in here.\n"
+                      "Stored encrypted.")
+        self._fwd_table.setCellWidget(row, 10, pw)
+
+        cmd = QTableWidgetItem(cfg.login_command)
+        cmd.setToolTip("MBL over TCP: the command that opens the neighbour's\n"
+                       "mailbox after login, e.g. BBS (BPQ, XRouter)")
+        self._fwd_table.setItem(row, 11, cmd)
+
         chk = QTableWidgetItem()
         chk.setCheckState(
             Qt.CheckState.Checked if cfg.enabled else Qt.CheckState.Unchecked
         )
-        self._fwd_table.setItem(row, 7, chk)
+        self._fwd_table.setItem(row, 12, chk)
         self._fwd_table.blockSignals(False)
+
+    def _neighbour_password_for_edit(self, cfg) -> str:
+        if not cfg.password:
+            return ""
+        from bbs.mbl import neighbour_password
+        return neighbour_password(self._config, cfg)
 
     def _add_neighbour(self):
         self._add_neighbour_row(ForwardingNeighbourConfig())
@@ -3513,24 +3558,38 @@ class SettingsTab(QScrollArea):
         for row in range(self._fwd_table.rowCount()):
             def fcell(c): return (self._fwd_table.item(row, c) or QTableWidgetItem("")).text()
             def fchk(c): return (self._fwd_table.item(row, c) or QTableWidgetItem()).checkState() == Qt.CheckState.Checked
-            via_widget  = self._fwd_table.cellWidget(row, 1)
-            inst_widget = self._fwd_table.cellWidget(row, 2)
-            port_widget = self._fwd_table.cellWidget(row, 4)
-            iv_widget   = self._fwd_table.cellWidget(row, 5)
+            proto_widget = self._fwd_table.cellWidget(row, 1)
+            via_widget  = self._fwd_table.cellWidget(row, 2)
+            inst_widget = self._fwd_table.cellWidget(row, 3)
+            port_widget = self._fwd_table.cellWidget(row, 5)
+            iv_widget   = self._fwd_table.cellWidget(row, 6)
+            pw_widget   = self._fwd_table.cellWidget(row, 10)
             port = port_widget.value() if port_widget else 7300
             iv   = iv_widget.value()   if iv_widget   else 60
             call = fcell(0).strip().upper()
             if call and call != "N0CALL-1":
-                raw_areas = [a.strip().upper() for a in fcell(6).split(",") if a.strip()]
+                raw_areas = [a.strip().upper() for a in fcell(7).split(",") if a.strip()]
+                password = pw_widget.text() if pw_widget else ""
+                if password:
+                    previous = next(
+                        (n.password for n in self._saved().bbs.forwarding_neighbours
+                         if n.bbs_callsign.upper() == call), "")
+                    password = self._encrypt_secret(password, previous)
                 neighbours.append(ForwardingNeighbourConfig(
                     bbs_callsign=call,
+                    protocol=(proto_widget.currentData() if proto_widget
+                              else "AETHER") or "AETHER",
                     via=via_widget.currentText() if via_widget else "TCP",
                     instance=inst_widget.currentText().strip() if inst_widget else "",
-                    host=fcell(3).strip() or "127.0.0.1",
+                    host=fcell(4).strip() or "127.0.0.1",
                     port=port,
                     interval_minutes=iv,
                     areas=raw_areas,
-                    enabled=fchk(7),
+                    distribution=fcell(8).strip().upper() or "WW",
+                    login_user=fcell(9).strip(),
+                    password=password,
+                    login_command=fcell(11).strip(),
+                    enabled=fchk(12),
                 ))
         return neighbours
 

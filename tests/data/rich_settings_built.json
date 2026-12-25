@@ -42,11 +42,16 @@
      "LOCAL"
     ],
     "bbs_callsign": "W2BBB-10",
+    "distribution": "WW",
     "enabled": true,
     "host": "10.0.0.2",
     "instance": "",
     "interval_minutes": 30,
+    "login_command": "",
+    "login_user": "",
+    "password": "",
     "port": 7301,
+    "protocol": "AETHER",
     "via": "TCP"
    }
   ],

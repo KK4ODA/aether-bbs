@@ -495,7 +495,7 @@ class ForwardingTab(QWidget):
         self._nbr_table = QTableWidget()
         self._nbr_table.setColumnCount(5)
         self._nbr_table.setHorizontalHeaderLabels(
-            ["Callsign", "Host:Port", "Interval", "Areas", "Status"]
+            ["Callsign", "Reached at", "Interval", "Areas", "Status"]
         )
         nbr_hdr_view = self._nbr_table.horizontalHeader()
         nbr_hdr_view.setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
@@ -555,7 +555,9 @@ class ForwardingTab(QWidget):
                 areas_str = ", ".join(n.areas) if n.areas else "all"
                 for col, val in enumerate([
                     n.bbs_callsign,
-                    f"{n.host}:{n.port}",
+                    (f"RF via {n.instance}" if n.via == "RF"
+                     else f"{n.host}:{n.port}")
+                    + (" (MBL)" if getattr(n, "protocol", "AETHER") == "MBL" else ""),
                     f"every {n.interval_minutes}m",
                     areas_str,
                     enabled_str,

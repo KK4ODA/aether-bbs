@@ -608,18 +608,32 @@ first.
 **Inbound Forwarding Server**: *Accept inbound forwarding connections* (off), *Listen
 Port* (7300), *Bind Address* (0.0.0.0, all interfaces; 127.0.0.1 for local testing).
 
-**Outbound Forwarding Neighbours** table: BBS Callsign, Via (TCP or RF), Instance (for
-RF; VARA FM, VARA HF or Aether HF), Host, Port (7300), Interval (60 min, minimum 5),
-Areas (comma-separated, blank = all), Enabled.
+**Outbound Forwarding Neighbours** table: BBS Callsign, Protocol (Aether or MBL), Via
+(TCP or RF), Instance (for RF; VARA FM, VARA HF or Aether HF), Host, Port (7300), Interval
+(60 min, minimum 5), Areas (comma-separated, blank = all), @ Distribution (WW), Login,
+Password, Login Command, Enabled. The last four columns before Enabled apply to MBL
+neighbours only.
 
 Only enabled neighbours are accepted when they call in, by TCP or RF. When an RF neighbour
 calls this BBS, the session goes straight to the forwarding protocol instead of the user
 menu, so both ends must list each other. Neighbours are identified by callsign alone:
 list only stations you trust. A neighbour entered without an SSID matches any SSID.
 
-The protocol is Aether BBS's own and carries bulletins only. It is not FBB or MBL/RLI
-forwarding and exchanges no SID, so a neighbour must also run Aether BBS: an FBB, BPQ,
-JNOS or XRouter BBS cannot forward with it.
+Both protocols carry bulletins only. **Aether** is Aether BBS's own protocol, for a
+neighbour that also runs Aether BBS. **MBL** is MBL/RLI ASCII forwarding with BIDs, which
+BPQ, XRouter, FBB and JNOS accept from a partner. Each bulletin is offered as
+`SB <area> @ <distribution> < <from> $<BID>`; an offer the neighbour already has is
+answered `NO` and is not offered again. Personal mail offered by an MBL neighbour (SP, ST)
+is refused. There is no FBB compression.
+
+For an MBL neighbour over TCP, Port is the neighbour's telnet port. This BBS answers its
+callsign and password prompts with *Login* (blank = this BBS's callsign without SSID) and
+*Password*, then sends *Login Command* (BBS on BPQ and XRouter) once the node goes quiet.
+An MBL neighbour that calls in connects to the forwarding server port, gives its callsign
+and, if its row has a password, the same password. On RF no login is needed. The
+neighbour's sysop must list this BBS as an MBL forwarding partner. MBL forwarding is
+tested against a scripted BPQ neighbour and between two Aether BBSs, not yet against a
+real BPQ, XRouter, FBB or JNOS system.
 
 More detail: [Bulletin forwarding](../README.md#bulletin-forwarding) in the README. To
 try the protocol without a second BBS, run `python tools/test_forwarding.py --port 7300`

@@ -43,7 +43,8 @@ checked out beside this repository.
 ### BBS
 - Interactive BBS sessions with an SQLite message store
 - Bulletin board with configurable areas and inter-BBS forwarding, over TCP or on the air
-  (VARA FM, VARA HF or Aether HF)
+  (VARA FM, VARA HF or Aether HF), with other Aether BBSs or, by MBL/RLI forwarding, with
+  BPQ, XRouter, FBB and JNOS
 - File storage and transfer with role-based access and virus scanning
 - MHeard station log (Aether HF's heard stations are added to it)
 - Aether HF stations-heard table on the dashboard, with each station's last and best SNR
@@ -213,10 +214,39 @@ interval_minutes = 240
 areas = ["ALL", "WX"]       # empty = all areas
 ```
 
-The forwarding protocol is Aether BBS's own: plain-text `FWD` lines, bulletins only. It is
-not FBB or MBL/RLI forwarding and exchanges no SID, so every neighbour must also run Aether
-BBS. An FBB, BPQ, JNOS or XRouter BBS cannot forward with it, over TCP or RF. Personal mail
-is never forwarded.
+Each neighbour uses one of two protocols, both for bulletins only (personal mail is never
+forwarded):
+
+- **Aether** (`protocol = "AETHER"`, the default): Aether BBS's own plain-text `FWD` lines.
+  The neighbour must also run Aether BBS.
+- **MBL** (`protocol = "MBL"`): MBL/RLI ASCII forwarding with BIDs, the forwarding every
+  packet BBS accepts from a partner: BPQ (LinBPQ, BPQ32), XRouter, FBB and JNOS. The two
+  BBSs exchange SIDs (this one sends `[AETHER-<version>-H$]`), then offer bulletins as
+  `SB <area> @ <distribution> < <from> $<BID>`, both ways. There is no compression (FBB
+  B0/B1/B2): BPQ refuses uncompressed FBB from other programs, while all of them take MBL.
+  The neighbour's sysop must list this BBS as a forwarding partner using MBL (BPQ: a BBS
+  user with forwarding enabled; XRouter: an entry in FWD.SYS).
+
+```toml
+[[bbs.forwarding_neighbours]]
+bbs_callsign = "N0BBS"
+protocol = "MBL"
+via = "TCP"
+host = "bbs.example.org"
+port = 8010                 # the neighbour's telnet port
+distribution = "WW"         # the @ field of the bulletins sent
+login_user = ""             # blank = this BBS's callsign without SSID
+password = ""               # stored encrypted; also asked of N0BBS when it logs in here
+login_command = "BBS"       # opens the mailbox after login on BPQ and XRouter
+```
+
+Over TCP this BBS logs in to the neighbour's telnet port: it answers the callsign and
+password prompts, then sends *login_command* once the node goes quiet. An MBL neighbour
+that calls this BBS connects to the forwarding server port, gives its callsign (prompted
+`Callsign :` if it waits) and, when its entry has a password, that password. On RF no login
+is needed; the station's callsign identifies it. MBL forwarding has been tested against a
+scripted BPQ neighbour and between two Aether BBSs, not yet against a real BPQ, XRouter,
+FBB or JNOS system.
 
 Neighbours are identified by callsign alone: list only stations you trust.
 

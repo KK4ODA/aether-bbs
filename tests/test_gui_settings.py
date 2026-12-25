@@ -349,3 +349,28 @@ def test_soundmodem_hidden_ports_are_not_a_conflict(qapp, tmp_path):
     tab._inst_selected = -1                           # keep the edited value
     tab._validate_ports()
     assert "8301" in tab._port_warning.text()
+
+
+def test_an_mbl_neighbour_is_saved_with_its_password_encrypted(qapp, tmp_path):
+    """Settings → Forwarding: an MBL neighbour's protocol, distribution and
+    login survive Save, and its password is stored encrypted, once."""
+    from bbs.mbl import neighbour_password
+    from core.config import ForwardingNeighbourConfig
+    cm, tab = _tab(tmp_path, "")
+    tab._add_neighbour_row(ForwardingNeighbourConfig(
+        bbs_callsign="N0BBS", protocol="MBL", host="10.0.0.9", port=8010,
+        distribution="usa", login_user="KK4ODA", login_command="BBS"))
+    tab._fwd_table.cellWidget(0, 10).setText("s3cret")
+    first = tab._build_config()
+    n = first.bbs.forwarding_neighbours[0]
+    assert (n.protocol, n.port, n.distribution, n.login_user, n.login_command) == \
+        ("MBL", 8010, "USA", "KK4ODA", "BBS")
+    assert n.password.startswith("ENC:") and "s3cret" not in n.password
+    assert neighbour_password(first, n) == "s3cret"
+    cm.save(first)
+
+    from core.events import EventBus
+    from gui.settings import SettingsTab
+    again = SettingsTab(cm, cm.load(), EventBus())
+    assert again._fwd_table.cellWidget(0, 10).text() == "s3cret"
+    assert again._build_config().bbs.forwarding_neighbours[0].password == n.password
