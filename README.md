@@ -8,6 +8,22 @@ delivery.
 > Aether HF, the open-source HF modem. VARA FM and VARA HF are supported exactly as before.
 > Upgrading? See [Upgrading from VARA BBS](#upgrading-from-vara-bbs).
 
+## Screenshots
+
+![The dashboard while N1TEST is logged in: the modem instance with its session, the stations heard, the active session and the users with their roles](docs/screenshots/bbs-dashboard.png)
+
+*The dashboard while a user is logged in: the modem instance, the stations heard, the active
+session, and the users with their roles.*
+
+| Messages | Bulletins |
+|---|---|
+| ![The message list: seven messages between the sample users, the first one read](docs/screenshots/bbs-messages.png) | ![The bulletin list: four bulletins in the ALL, WX, LOCAL and DX areas, one marked urgent](docs/screenshots/bbs-bulletins.png) |
+
+Sample data in a local test: [Aether Term](https://github.com/KK4ODA/aether-term) played the
+VARA FM modem on the same PC and called the board, so nothing was transmitted. The callsigns
+are placeholders. `python tools/screens.py` makes these pictures again, with Aether Term
+checked out beside this repository.
+
 ## Features
 
 ### Transports
@@ -43,7 +59,6 @@ delivery.
 - Sysop-to-user private chat (`CH` command)
 - Multi-user chat rooms / converse mode (`CHAT` command, BPQ32-style)
 - Room commands: `/WHO`, `/ROOM`, `/EXIT`
-- Sysop GUI participation in chat rooms
 
 ### Security
 - HMAC-SHA256 challenge-response authentication (password never sent over RF)
@@ -69,6 +84,8 @@ delivery.
 - Self-update: asks at startup when a new release is out, then installs it and restarts
 
 ## Quick Start
+
+The full sysop and user manual is in [`docs/MANUAL.md`](docs/MANUAL.md).
 
 1. Download the installer for your computer from the
    [latest release](https://github.com/KK4ODA/aether-bbs/releases/latest):
@@ -165,14 +182,15 @@ bandwidth = 0               # 0 = Aether's own setting; or 500 / 2300
 
 [[instances]]
 name = "Packet"
-transport = "SOUNDMODEM"
+transport = "SOUNDMODEM"    # uses only its AGWPE port, not cmd_port/data_port
 [instances.soundmodem]
 protocol = "AGWPE"
 host = "127.0.0.1"
 port = 8000
 ```
 
-Ports must be unique across enabled instances.
+Ports must be unique across enabled instances (for a Soundmodem instance, its AGWPE
+`port`).
 
 ## Bulletin forwarding
 
@@ -195,8 +213,12 @@ interval_minutes = 240
 areas = ["ALL", "WX"]       # empty = all areas
 ```
 
-Neighbours are identified by callsign, as with other packet BBS forwarding: list only
-stations you trust.
+The forwarding protocol is Aether BBS's own: plain-text `FWD` lines, bulletins only. It is
+not FBB or MBL/RLI forwarding and exchanges no SID, so every neighbour must also run Aether
+BBS. An FBB, BPQ, JNOS or XRouter BBS cannot forward with it, over TCP or RF. Personal mail
+is never forwarded.
+
+Neighbours are identified by callsign alone: list only stations you trust.
 
 ## Aether HF
 
